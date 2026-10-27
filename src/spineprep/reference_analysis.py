@@ -76,6 +76,22 @@ def _residualize(bold: np.ndarray, mask: np.ndarray, X: np.ndarray) -> np.ndarra
     return resid.T                       # (n_vox, T)
 
 
+def _find_func_dir(deriv: Path, sub: str, session: Optional[str], run_id: str) -> Path:
+    """The func folder holding `run_id`'s preprocessed BOLD. S7-S9 write it under the
+    dataset level (derivatives/spineprep/<dataset>/sub-*/func); also accept the flat layout.
+    Returns the flat path when nothing matches, so the caller reports the missing inputs."""
+    rel = Path(sub) / (f"ses-{session}" if session else "") / "func"
+    flat = deriv / rel
+    if not deriv.is_dir():
+        return flat
+    cands = [flat] + sorted(d / rel for d in deriv.iterdir()
+                            if d.is_dir() and not d.name.startswith(("_", "sub-", "logs")))
+    for c in cands:
+        if (c / f"{run_id}_desc-preproc_bold.nii.gz").exists():
+            return c
+    return flat
+
+
 def run_reference_analysis(
     out_dir: Path,
     run_id: str,
@@ -92,8 +108,7 @@ def run_reference_analysis(
     out_dir = Path(out_dir)
     deriv = out_dir / "derivatives" / "spineprep"
     sub = f"sub-{subject}" if not subject.startswith("sub-") else subject
-    func = deriv / sub / (f"ses-{session}" if session else "") / "func"
-    func = Path(str(func).replace("//", "/"))
+    func = _find_func_dir(deriv, sub, session, run_id)
 
     bold_p = func / f"{run_id}_desc-preproc_bold.nii.gz"
     conf_p = func / f"{run_id}_desc-confounds_timeseries.tsv"

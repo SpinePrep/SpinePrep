@@ -127,3 +127,24 @@ def only_subjects(runs: list[dict], logger=None) -> list[dict]:
     if logger is not None:
         logger.info("SPINEPREP_ONLY_SUBJECTS=%s -> %d runs", only, len(kept))
     return kept
+
+
+def scope_to_subjects(labels):
+    """Set ``SPINEPREP_ONLY_SUBJECTS`` to ``labels`` unless the caller already set it.
+
+    Used by the BIDS-App for ``--participant-label``: the steps read their input
+    runs from upstream QC records, which hold the runs of every invocation into
+    the same output folder, so each invocation must name its own subjects.
+    Returns a function that restores the previous value.
+    """
+    prev = os.environ.get("SPINEPREP_ONLY_SUBJECTS")
+    if labels and not (prev or "").strip():
+        os.environ["SPINEPREP_ONLY_SUBJECTS"] = ",".join(labels)
+
+    def restore() -> None:
+        if prev is None:
+            os.environ.pop("SPINEPREP_ONLY_SUBJECTS", None)
+        else:
+            os.environ["SPINEPREP_ONLY_SUBJECTS"] = prev
+
+    return restore

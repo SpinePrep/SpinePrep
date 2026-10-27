@@ -5,56 +5,66 @@ search:
 
 # Reference analysis (demonstration)
 
-This is a worked example of how to analyze SpinePrep's derivatives, not part of
-the pipeline. SpinePrep is a preprocessing tool: it stops at GLM-ready derivatives
-and leaves the analysis to you, as fMRIPrep does. This page and its command exist
-only so the intended native-space workflow is self-explanatory. Nothing here is
-validated, and it never runs during a normal `participant` call.
+This page shows one way to use SpinePrep's derivatives. It is not part of the
+pipeline, never runs during a `participant` or `group` call, and is not validated.
+SpinePrep stops at the derivatives; the analysis is the user's.
 
-## What it demonstrates
+!!! warning "Known issue"
+    In the current version the command does not run. `spineprep reference-analysis`
+    stops with an error before reaching the analysis, and the code looks for its
+    inputs under `derivatives/spineprep/sub-<id>/func/`, whereas S7 to S9 write them
+    under `derivatives/spineprep/<dataset>/sub-<id>/func/`. The method below is what
+    the code implements.
 
-The canonical cord resting-state analysis (Barry et al., 2014; Kaptan et al.,
-2023): native-space, per-segmental-level connectivity. Given one run's outputs it
+## What it does
 
-1. loads the primary derivative `desc-preproc_bold` (native space) and the S8
-   confounds table;
-2. residualizes the BOLD slice by slice, cleaning each slice with the global
-   regressors plus that slice's own CSF and physiology columns, in one
-   simultaneous regression per slice, which is what the S8 design is built for;
-3. extracts the mean residual time-course per PAM50 spinal level, using the
-   spinal-level atlas S7 already placed in native space, restricted to the cord;
-4. computes the level-by-level Pearson correlation and writes it as a matrix, a
-   heatmap, and a provenance record under `reference_analysis/`.
+For one run, the example computes connectivity between PAM50 spinal levels in
+native functional space. Kaptan et al. (2023) likewise estimated cord connectivity
+in native space with template regions brought to the data, though between
+grey-matter horns rather than levels. The example:
 
-Every output is stamped as a demonstration.
+1. It reads the S9 `desc-preproc_bold`, the S8 `desc-confounds_timeseries.tsv` and
+   the S7 `desc-PAM50spinallevels` and `desc-PAM50cord_mask`, all in native
+   functional space.
+2. It regresses the confounds out slice by slice. Each slice is fitted with the
+   columns that apply to every slice (motion, outlier indicators, RETROICOR,
+   cosine drift) plus its own `csf_sliceNN_pcK` columns, in one simultaneous
+   least-squares fit. Fitting drift and censoring in one model avoids the
+   reintroduction of artefacts that filtering before censoring can cause (Carp,
+   2013).
+3. It averages the residual time series within the cord for each spinal level.
+4. It computes the Pearson correlation between levels.
 
-## What it teaches
+It writes `reference_analysis/sub-<id>/<run>_desc-levelconnectivity_matrix.tsv`,
+`<run>_desc-levelconnectivity_heatmap.png` and `<run>_reference_analysis.json`,
+which records the inputs, the columns used and the number of regressors per slice.
+Every output is labelled as a demonstration.
 
-The confounds are applied once, together, not in sequence. They are also applied
-slice by slice, which is how the S8 table is built to be used: each slice gets the
-global regressors plus its own per-slice CSF and physiology columns. Regressing
-every column at once instead would be far wider than the run is long. On the
-reference cohort a flat design carries a median of 139 regressors against 227
-frames, and 9 percent of runs end up with more regressors than frames.
+Fitting all columns of the S8 table at once, rather than slice by slice, would use
+every slice's CSF columns in every slice's model; the design can then approach or
+exceed the number of volumes.
 
-The analysis stays in native space; the atlas came to the data. The result is
-illustrative: the choice of confounds, the ROI scheme, and the connectivity measure
-are all yours, and SpinePrep does not make them for you. It runs no task GLM, no group statistics, no
-thresholding, and pushes nothing to template.
+The choice of confounds, regions and connectivity measure is the analyst's. The
+example runs no task model, no group statistics and no thresholding, and moves
+nothing to template space.
 
-## Running it
+## Usage
 
 ```bash
-spineprep reference-analysis <out_dir> --subject 01 --run-id sub-01_task-rest
+spineprep reference-analysis <out_dir> --subject <id> --run-id <run> [--session <ses>]
 ```
 
-It reads the run's `desc-preproc_bold`, `desc-confounds_timeseries.tsv`, and
-`desc-PAM50spinallevels` from the derivatives, and writes the matrix, heatmap, and
-JSON to `reference_analysis/sub-01/`.
+`<run>` is the file-name prefix of the S9 `desc-preproc_bold`, for example
+`sub-01_task-rest_run-01`.
 
 ## References
 
-- Barry, R. L., et al. (2014). Resting-state functional connectivity in the human
-  spinal cord. eLife 3, e02812.
-- Kaptan, M., et al. (2023). Reliability of resting-state functional connectivity
-  in the human spinal cord. NeuroImage 275, 120152.
+- Carp J (2013). Optimizing the order of operations for movement scrubbing:
+  Comment on Power et al. NeuroImage. doi:10.1016/j.neuroimage.2011.12.061
+- Kaptan M, Horn U, Vannesjo SJ, et al. (2023). Reliability of resting-state
+  functional connectivity in the human spinal cord: Assessing the impact of
+  distinct noise sources. NeuroImage. doi:10.1016/j.neuroimage.2023.120152
+
+---
+*Checked against `src/spineprep/reference_analysis.py` and `src/spineprep/cli.py`
+on 2026-10-27.*

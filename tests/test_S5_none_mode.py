@@ -83,3 +83,13 @@ def test_syn_still_fails_on_bad_geometry():
     m = {"dice_mean_after": 0.10, "displacement_mean_after_mm": 0.5}
     status, _ = _classify_run_status(m, "syn", THRESH)
     assert status == "FAIL"
+
+
+# --- topup failure -----------------------------------------------------------
+
+def test_failed_topup_does_not_force_syn():
+    """A run whose topup fails gets fallback_mode, like a run without a pair: SyN stays opt-in."""
+    from spineprep.steps.s5.process import mode_after_topup_failure
+    assert mode_after_topup_failure("none") == "none"
+    assert mode_after_topup_failure("syn") == "syn"
+    assert mode_after_topup_failure("bogus") == "none"

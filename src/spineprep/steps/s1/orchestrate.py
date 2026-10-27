@@ -57,7 +57,13 @@ def run_S1_input_verify(
     fix_plan_path = work_dir / "fix_plan.yaml"
 
     runs, qc_summary, fix_plan = _summarise_inventory(inventory, policy_entry)
-    _write_runs_jsonl(runs_path, runs)
+    # The run log keeps the files of earlier invocations into this output folder (one per
+    # subject batch); the inventory stays this invocation's work list, which S2 reads.
+    from spineprep.lib.qc_record import write_merged_jsonl
+    all_runs = write_merged_jsonl(runs_path, runs,
+                                  dumps=lambda r: json.dumps(r, sort_keys=True))
+    qc_summary["subjects_all_invocations"] = sorted(
+        {r["subject"] for r in all_runs if r.get("subject")})
 
     # Diagnostic reportlet — one PNG per dataset (SpinePrep
     # dev principle §4). Path is recorded in qc.json under

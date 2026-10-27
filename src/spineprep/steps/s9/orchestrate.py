@@ -22,6 +22,7 @@ from .process import (
     run_S9_primary_functional_derivatives,
 )
 from spineprep.lib.chain_scope import chain_scope
+from spineprep.lib.qc_record import write_step_record
 from spineprep.lib.run import only_subjects
 
 logger = logging.getLogger(__name__)
@@ -365,30 +366,10 @@ def run_S9(
         )
         results.append(res)
 
-    # Aggregate
-    n_pass = sum(1 for r in results if r.get("status") == "PASS")
-    n_warn = sum(1 for r in results if r.get("status") == "WARN")
-    n_fail = sum(1 for r in results if r.get("status") == "FAIL")
-    if results and n_pass + n_warn == len(results) and n_fail == 0:
-        top_status = "PASS" if n_warn == 0 else "WARN"
-        msg = None if n_warn == 0 else f"{n_warn} runs WARN out of {len(results)}"
-    elif n_pass + n_warn > 0:
-        top_status = "WARN"
-        msg = f"{n_fail} failed, {n_warn} warned out of {len(results)} runs"
-    else:
-        top_status = "FAIL"
-        msg = f"all {len(results)} runs failed" if results else "no runs processed"
-
-    qc_dir = out_path / "logs" / "S9_primary_functional_derivatives" / dataset_key
-    qc_dir.mkdir(parents=True, exist_ok=True)
-    qc_path = qc_dir / "qc.json"
-    qc_path.write_text(json.dumps({
-        "dataset_key": dataset_key,
-        "step_code": "S9_primary_functional_derivatives",
-        "status": top_status,
-        "failure_message": msg,
-        "runs": results,
-    }, indent=2, default=str))
+    # Merged into the record other invocations wrote (keyed by run); the
+    # returned verdict is this invocation's runs.
+    qc_path = out_path / "logs" / "S9_primary_functional_derivatives" / dataset_key / "qc.json"
+    top_status, msg = write_step_record(qc_path, dataset_key, "S9_primary_functional_derivatives", results)
 
     from spineprep.qc_dashboard import generate_dashboard_safe
     generate_dashboard_safe(out_path)

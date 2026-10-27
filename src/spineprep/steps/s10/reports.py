@@ -316,7 +316,9 @@ def build_subject_report(
     # B. Anatomical (S2)
     s2_figs = {}
     for d in fig_dirs:
-        for p in sorted(d.glob(f"sub-{subject}_*_desc-S2_*.png")):
+        # Anatomical figures carry no run entities: sub-XX_desc-S2_<key>.png
+        # (the older sub-XX_<entities>_desc-S2_ form is matched as well).
+        for p in sorted(d.glob(f"sub-{subject}_*desc-S2_*.png")):
             key = p.name.split("_desc-S2_", 1)[-1][:-4]
             s2_figs.setdefault(key, p)
     if s2_figs:
@@ -416,12 +418,18 @@ def build_subject_report(
             ("Total regressors", m.get("n_columns_total")),
             ("Motion (trans + derivatives + FD)", m.get("n_columns_motion")),
             ("CSF / aCompCor", m.get("n_columns_csf")),
-            ("RETROICOR (physio)", m.get("n_columns_retroicor")),
+            ("Physiological (RETROICOR, heart rate, RVT)", m.get("n_columns_retroicor")),
             ("SpinalCompCor", m.get("n_columns_spinalcompcor")),
             ("Cosine drift", m.get("n_columns_cosine")),
             ("Outlier spikes", m.get("n_columns_outliers")),
-            ("Design condition number", m.get("condition_number")),
         ]
+        # Columns in no family above (DVARS, reference RMS), so the rows sum to the total.
+        fam = [v for _, v in rows[1:]]
+        if rows[0][1] is not None and all(isinstance(v, int) for v in fam):
+            other = rows[0][1] - sum(fam)
+            if other > 0:
+                rows.append(("Other (DVARS, reference RMS)", other))
+        rows.append(("Design condition number", m.get("condition_number")))
         h.append("<table><tr><th>family</th><th>columns</th></tr>"
                  + "".join(f"<tr><td>{k}</td><td class='num'>{_fmt(v,1) if 'condition' in k else (v if v is not None else '–')}</td></tr>"
                            for k, v in rows) + "</table>")
@@ -610,8 +618,8 @@ def build_group_report(
                      f"<td class='num'>{p.get('n_passed')}</td>"
                      f"<td class='num'>{p.get('n_warn')}</td>"
                      f"<td class='num'>{p.get('n_failed')}</td>"
-                     f"<td class='num'>{p.get('mean_fd_mm')}</td>"
-                     f"<td class='num'>{p.get('median_in_cord_tsnr')}</td>"
+                     f"<td class='num'>{_fmt(p.get('mean_fd_mm'), 3)}</td>"
+                     f"<td class='num'>{_fmt(p.get('median_in_cord_tsnr'), 1)}</td>"
                      f"<td class='rec-{recm}'>{recm}</td></tr>")
         h.append("</table></div>")
 
@@ -630,17 +638,17 @@ def build_group_report(
 
     # D. Per-vertebral-level views (embed cohort PNGs if present)
     level_imgs = []
-    for nm, fn in [("Cord tSNR by vertebral level", "cohort_tsnr_heatmap.png"),
-                   ("Vertebral coverage matrix", "cohort_coverage_matrix.png")]:
+    for nm, fn in [("Cord tSNR by spinal level", "cohort_tsnr_heatmap.png"),
+                   ("Spinal-level coverage matrix", "cohort_coverage_matrix.png")]:
         fp = deriv_root / fn
         if fp.exists():
             level_imgs.append((nm, fp))
     if level_imgs:
-        h.append("<div class='card'><h2>Per-vertebral-level cohort views</h2>")
+        h.append("<div class='card'><h2>Per-spinal-level cohort views</h2>")
         for nm, fp in level_imgs:
             h.append(f"<h3>{nm}</h3><img class='fig' src='{fp.name}'>")
-        h.append("<p class='figcap'>Cord-specific quality resolved per vertebral "
-                 "level (pooled across datasets in this release).</p></div>")
+        h.append("<p class='figcap'>Cord-specific quality resolved per spinal "
+                 "level (PAM50 atlas) (pooled across datasets in this release).</p></div>")
 
     # E. Attrition table + figure
     if wf:
@@ -786,7 +794,7 @@ def build_overview(
     # Pooled cohort views
     h.append("<div class='card'><h2>Cohort views (pooled)</h2><ul class='links'>"
              f"<li><a href='{rel.get('group_dashboard','#')}'>Status dashboard</a></li>"
-             f"<li><a href='{rel.get('coverage_matrix_png','#')}'>Vertebral coverage matrix</a></li>"
+             f"<li><a href='{rel.get('coverage_matrix_png','#')}'>Spinal-level coverage matrix</a></li>"
              f"<li><a href='{rel.get('tsnr_heatmap_png','#')}'>Cord tSNR by level</a></li>"
              f"<li><a href='{rel.get('run_inventory_png','#')}'>Run inventory</a></li>"
              "</ul></div>")

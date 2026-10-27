@@ -5,127 +5,113 @@ search:
 
 # S6: Functional-to-anatomical registration
 
-S6 registers the functional data to the subject's own anatomy and stores the
-transform in both directions, so later steps can move data between functional and
-anatomical space without recomputing the alignment.
+S6 registers each run's mean functional image to the subject's anatomical cord
+reference and stores the warp in both directions; the functional series itself is
+not resampled.
 
 ## What it does
 
-S6 aligns the distortion-corrected mean functional image from S5 to the
-anatomical cord reference from S2, and writes a forward warp (functional to
-anatomy) and its inverse. S7 (template normalization) and S8 (confound
-extraction) reuse these warps rather than recomputing them, so the functional
-series stays in its native space and is never resampled onto the anatomical grid.
-The registration is driven by the cord segmentation rather than image intensity,
-because a cord-cropped EPI has an intensity cost surface dominated by the air
-around the cord, on which an intensity-only registration diverges. Because the
-cost sees only the cord outline, the same recipe works whether the anatomy is
-T1w, T2w or T2star.
+The S5 functional reference is registered to the S2 anatomical reference, the
+T2\*-weighted one when present and otherwise the primary T1w or T2w reference. The
+registration is one `sct_register_multimodal` call (De Leener et al., 2017) with
+the functional image as moving image and the anatomy as destination. Every stage
+uses the cord segmentations as its cost (`type=seg`, MeanSquares), on the EPISeg
+segmentation of the corrected functional reference from S5 and the anatomical
+cord segmentation from S2. Because only the cord outline enters the cost, the same
+settings work for T1w, T2w and T2\*-weighted anatomy, and the cost is not dominated
+by the background of the cropped EPI. Before registration the anatomy is cropped
+to its cord segmentation dilated by 10 voxels in each direction.
 
-## Algorithm and parameters
+The three stages are standard SCT algorithms: `centermassrot` (slice-wise centre of
+mass and rotation, for oblique acquisitions), `columnwise` (right-left scaling and
+anterior-posterior deformation slice by slice) and `bsplinesyn` (slice-wise
+non-linear B-spline refinement, 20 iterations). The composition and the iteration
+count are SpinePrep's settings for cropped EPI, not a published recipe.
 
-S6 is a single `sct_register_multimodal` call (De Leener et al., 2017) with a
-three-stage, cord-segmentation-driven parameter string, run with the functional
-image as the moving image and the anatomy as the destination, `-i funcref -d
-anat`. Before registration the anatomy is cropped to a dilated cord region
-(`sct_crop_image -m anat_seg -dilate 10x10x10`), which restricts the cost surface
-to cord context.
+S7 combines the S6 warp with the S2 anatomy-to-template warp, and S8 uses the
+inverse to bring anatomical masks into functional space.
 
-The three stages are built from SCT's standard registration primitives:
-`centermassrot` (slicewise center-of-mass and rotation alignment, for oblique
-acquisitions), `columnwise` (right-left scaling and anterior-posterior
-deformation along the cord axis), and `bsplinesyn` (slicewise nonlinear B-spline
-refinement, 20 iterations). All three use the cord segmentation as the cost
-(`type=seg`) with the MeanSquares metric.
+## Parameters
 
-This composition is SpinePrep's own, not a published recipe copied verbatim.
-SCT's default template chain is two stages (`centermassrot` then `bsplinesyn`);
-the inserted `columnwise` stage and the higher iteration count are deliberate
-tuning for cord-cropped EPI. Registering the functional image to the subject's
-own anatomy, rather than to the template directly, is a two-hop design
-(functional to anatomy here, anatomy to PAM50 in S7) shared with CoSpine (Wei et
-al., 2025) and Eippert et al. (2017); some pipelines instead register the
-template to the functional mean directly.
+The defaults are in `policy/S6_func_to_anat_registration.yaml`
+([settings reference](../reference/settings.md#policys6_func_to_anat_registrationyaml)).
 
-`step{1,2,3}.algo`
-: The three stage algorithms above. Defaults `centermassrot`, `columnwise`,
-`bsplinesyn`.
+`registration.step1.algo`, `step2.algo`, `step3.algo`
+: Defaults `centermassrot`, `columnwise`, `bsplinesyn`.
 
-`step3.iter`
-: B-spline refinement iterations. Default `20`.
+`registration.step3.iter`
+: B-spline iterations. Default `20`.
 
-`anat_crop.dilate`
-: Dilation of the cord region the anatomy is cropped to. Default `10x10x10`.
+`registration.anat_crop.dilate`
+: Dilation of the anatomical cord mask used for cropping. Default `10x10x10`.
 
-`interpolation`
-: Resampling kernel. Default `spline`.
+`registration.interpolation`
+: Resampling for the QC images. Default `spline`.
+
+`qc_thresholds.pass_dice_min`, `pass_dice_min_syn_fallback`, `fail_dice_below`
+: Bands of the cord Dice gate (below). Defaults `0.85`, `0.80`, `0.65`.
+
+The `cospi` preset does not change S6.
 
 ## Inputs and outputs
 
-```
-derivatives/spineprep/sub-<id>/[ses-<id>/]func/
-├── sub-<id>_..._from-bold_to-anat_xfm.nii.gz     # forward warp (+ .json sidecar)
-├── sub-<id>_..._from-anat_to-bold_xfm.nii.gz     # inverse warp
-├── sub-<id>_..._space-anat_desc-mean_bold.nii.gz # mean BOLD in anat geometry (QC)
-└── sub-<id>_..._desc-tsnr_funcref.nii.gz         # tSNR reference (used by S7)
-```
+S6 reads the S5 outputs `<run>_desc-undistorted_funcref.nii.gz` and
+`<run>_desc-undistorted_bold.nii.gz`, the S5 EPI cord segmentation, and the S2
+`desc-cordref_<mod>` and `desc-cord_dseg_<mod>`. It writes, under
+`derivatives/spineprep/sub-<id>/[ses-<id>/]func/`:
 
-The forward-warp JSON sidecar carries the reproducibility receipt: the policy
-hash, source path, registration method and parameters, and software versions.
+- `<run>_from-bold_to-anat_xfm.nii.gz`, with a JSON sidecar recording the policy
+  hash, source, method, parameters and software versions;
+- `<run>_from-anat_to-bold_xfm.nii.gz`;
+- `<run>_space-anat_desc-mean_bold.nii.gz`: the mean BOLD in the anatomical grid,
+  for QC;
+- `<run>_desc-tsnr_funcref.nii.gz`: the tSNR map of the series.
+
+The QC record is `logs/S6_func_to_anat_registration/<dataset>/qc.json`.
 
 ## Quality control
 
-The reported metric is 3D cord Dice, the overlap between the EPI cord warped into
-anatomical space and the anatomy cord segmentation. This is a **convergence
-check, not an independent validator**: the registration is driven to maximize
-that same overlap, so a high Dice mainly confirms the optimizer reached its
-objective. It is structurally blind to two things a reviewer should check on the
-reportlet directly. One is a cord aligned in cross-section but shifted along its
-axis (Dice on a smooth cord is nearly invariant to axial shifts); the other is
-intensity mismatch inside the cord. The `0.85` pass level is SpinePrep's operating point on
-cord-cropped EPI, not a threshold reported in the literature.
+The gate is the 3D Dice overlap between the functional cord warped to the anatomy
+and the anatomical cord. Because the registration maximises this overlap, a high
+value mainly shows that the optimiser converged; it hardly changes when the cord is
+shifted along its own axis. A run passes at 0.85 or above (0.80 when S5 used
+`syn`), warns between that and 0.65, and fails below 0.65. These are SpinePrep's
+operating points, not published values.
 
-Three metrics support it, all observability-only (they never fail a run): HD95
-(95th-percentile Hausdorff distance) catches a few cord voxels sitting far off
-even when Dice is high, though it is quantized to the EPI slice thickness and
-sensitive to single end-slice dropout; ASD (average symmetric surface distance)
-gives the mean boundary disagreement; and a centerline round-trip drift reports
-how far the cord centerline moves under forward-then-inverse warp, which is
-non-zero even for a good registration because `bsplinesyn` optimizes the two
-directions separately.
+Four further measures are reported and can only warn. Mutual information between
+the functional and the warped anatomical intensities within the functional cord
+segmentation is a quantity the registration does not optimise, so it reflects
+alignment of the cord tissue rather than of the outline. The 95th-percentile
+Hausdorff distance (warns above 4 mm) flags a few cord voxels far from the anatomy;
+it is coarse at EPI slice thickness and sensitive to one missing end slice. The
+average symmetric surface distance gives the mean boundary disagreement. The
+centreline round-trip drift (forward then inverse warp) is non-zero even for a good
+registration, because `bsplinesyn` estimates the two directions separately.
 
-The reviewer inspects two reportlets: `bold_on_anat` (BOLD against anatomy with
-the cord contour overlaid, axial and sagittal; if the contour sits off the cord,
-or the cord rises or falls along Z relative to anatomy, the registration is
-wrong) and `cord_dice_per_slice` (per-Z Dice, where a few low slices point to an
-HD95 outlier and uniformly middling Dice points to a global mis-registration).
+Two figures under `derivatives/spineprep/sub-<id>/[ses-<id>/]figures/` show the
+result: `desc-S6_bold_on_anat` (the BOLD and the anatomy with the cord contour,
+axial and sagittal) and `desc-S6_cord_dice_per_slice`. A contour off the cord, or a
+cord that rises or falls relative to the anatomy, indicates a failed registration;
+a few low slices point to an end-slice problem, and uniformly middling values to a
+global one.
 
 ## Limitations
 
-Cord Dice cannot by itself certify the registration, for the reasons above; the
-visual overlay is the real check, and an independent level- or intensity-based
-metric is a planned addition. The nonlinear refinement is applied to the cord
-segmentation rather than the EPI intensities, which insulates it from the
-susceptibility-driven "twisted warp" failure that motivates avoiding nonlinear
-warps of cord EPI (Vahdat et al.); but because each slice is optimized
-independently, an under-segmented or near-circular cord can still admit
-non-physical slice-to-slice deformation. Registration quality depends on the S3
-and S2 cord segmentations it consumes.
+Cord Dice cannot certify the registration alone; the overlay is the check. Each
+slice is optimised separately, so an under-segmented or nearly circular cord can
+admit deformation that varies from slice to slice. The result depends on the S2
+and S5 cord segmentations. Distortion left in place by S5 (mode `none`) enters this
+registration. When the anatomy used here (T2\*-weighted) differs from the one S2
+registered to the template (T1w or T2w), S7 combines the two warps as if both
+images were in the same position; see [S7](S7_normalization.md).
 
 ## References
 
-- De Leener, B., et al. (2017). SCT: Spinal Cord Toolbox, an open-source software
-  for processing spinal cord MRI data. NeuroImage 145, 24–43.
-- Eippert, F., et al. (2017). Investigating resting-state functional connectivity
-  in the cervical spinal cord at 3T. NeuroImage.
-- Kaptan, M., et al. (2023). Reliability of resting-state functional connectivity
-  in the human spinal cord. NeuroImage 275, 120152.
-- Wei, Z., et al. (2025). CoSpine: a simultaneous brain and spinal cord fMRI
-  dataset. Scientific Data.
-
-Running S6: see the [CLI reference](../reference/cli.md).
+- De Leener B, Lévy S, Dupont SM, et al. (2017). SCT: Spinal Cord Toolbox, an
+  open-source software for processing spinal cord MRI data. NeuroImage.
+  doi:10.1016/j.neuroimage.2016.10.009
 
 ---
-*Parameters reflect `policy/S6_func_to_anat_registration.yaml`, shipped with
-SpinePrep; verified against the implementation and Kaptan et al. (2023)'s
-published code on 2026-07-16. Audit: `.claude/specs/s6-algorithm-audit-v2.md`.*
+*Checked against `src/spineprep/steps/s6/`,
+`policy/S6_func_to_anat_registration.yaml` and a 26.1.0 output tree on
+2026-10-27.*

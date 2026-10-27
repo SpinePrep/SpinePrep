@@ -9,6 +9,7 @@
     "status": {"type": "string", "enum": ["PASS", "WARN", "FAIL"]},
     "failure_message": {"type": ["string", "null"]},
     "subjects": {"type": "array", "items": {"type": "string"}},
+    "subjects_all_invocations": {"type": "array", "items": {"type": "string"}, "description": "Subjects checked by any invocation into this output folder (subjects lists this invocation only)"},
     "sessions": {"type": "array", "items": {"type": "string"}},
     "counts": {
       "type": "object",

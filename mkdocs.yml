@@ -36,13 +36,18 @@ theme:
     - navigation.tracking
     - navigation.tabs
     - navigation.sections
-    - navigation.expand
     - navigation.top
     - toc.follow
     - search.suggest
     - search.highlight
     - content.code.copy
     - content.action.edit
+
+exclude_docs: |
+  overrides/
+
+hooks:
+  - docs/overrides/hooks.py
 
 plugins:
   - search
@@ -51,6 +56,10 @@ plugins:
   - redirects:
       redirect_maps:
         pipeline/overview.md: methods/overview.md
+        quickstart.md: tutorial.md
+        setup.md: tutorial.md
+        reports.md: tutorial.md
+        validation/index.md: index.md
   - git-revision-date-localized:
       enable_creation_date: true
       exclude:
@@ -68,6 +77,7 @@ extra_css:
 
 markdown_extensions:
   - admonition
+  - def_list
   - pymdownx.details
   - pymdownx.superfences
   - pymdownx.tabbed:
@@ -86,32 +96,34 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - Get started:
-    - Quickstart: quickstart.md
-    - Install & use: tutorial.md
-    - Setup: setup.md
-    - Contribute: contributing.md
-    - Developer environment check: methods/S0_setup.md
-  - Methods:
-    - Overview: methods/overview.md
-    - S1 Input Verify: methods/S1_input_verify.md
-    - S2 Anat Cord Ref: methods/S2_anat_cordref.md
-    - S2B Func Denoise (optional): methods/S2B_func_denoise.md
-    - S3 Func Init & Crop: methods/S3_func_init_and_crop.md
-    - S4 Motion Correction: methods/S4_motion_correction.md
-    - S5 Distortion Correction: methods/S5_distortion_correction.md
-    - S6 Func to Anat Registration: methods/S6_registration.md
-    - S7 Template Normalization: methods/S7_normalization.md
-    - S8 Confounds & Physio Regressors: methods/S8_confounds.md
-    - S9 Primary Functional Derivatives: methods/S9_primary_functional_derivatives.md
-    - S10 QC Aggregation & Release: methods/S10_qc_aggregation_and_release.md
-    - ROI/Connectivity (removed): methods/roi_timeseries_connectivity_removed.md
-  - Validation: validation/index.md
-  - Gallery: reports.md
+  - Tutorial: tutorial.md
+  - How-to:
+    - Use a preset: howto/presets.md
+    - Physiological recordings: howto/physio.md
+    - Fieldmaps and distortion correction: howto/fieldmaps.md
+    - Apptainer on HPC: howto/apptainer.md
+    - Run a subset of subjects: howto/subset.md
+    - Group level: howto/group.md
+    - Reruns and reuse: howto/reruns.md
   - Reference:
-    - CLI: reference/cli.md
-    - API: reference/api.md
-    - Config: reference/config.md
-    - Schemas: reference/schemas.md
+    - Command line: reference/cli.md
+    - Settings: reference/settings.md
+    - QC records: reference/qc-schemas.md
+    - Outputs: reference/outputs.md
+    - Environment variables: reference/environment.md
+    - Python API: reference/api.md
+  - Explanation:
+    - Overview: methods/overview.md
+    - S1 Input verify: methods/S1_input_verify.md
+    - S2 Anatomical cord reference: methods/S2_anat_cordref.md
+    - S2B Functional denoising (optional): methods/S2B_func_denoise.md
+    - S3 Functional reference and crop: methods/S3_func_init_and_crop.md
+    - S4 Motion correction: methods/S4_motion_correction.md
+    - S5 Distortion correction: methods/S5_distortion_correction.md
+    - S6 Functional to anatomical registration: methods/S6_registration.md
+    - S7 Template normalisation: methods/S7_normalization.md
+    - S8 Confounds and physiological regressors: methods/S8_confounds.md
+    - S9 Functional derivatives: methods/S9_primary_functional_derivatives.md
+    - S10 QC aggregation and release: methods/S10_qc_aggregation_and_release.md
   - Cite: cite.md
-
+  - Contribute: contributing.md

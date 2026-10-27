@@ -9,6 +9,64 @@ calendar versioning (CalVer, `YY.MINOR.PATCH`), matching the NiPreps ecosystem
 
 _Nothing yet._
 
+## [26.2.0] - 2026-10-27
+
+### Added
+- S10: `methods.md` in the derivatives folder, a CC0 methods paragraph built from the settings the
+  run used (preset included) and its tool versions, with numbered references; every reference is
+  checked against the paper it cites. The same text fills `logs/CITATION.{md,tex,html}`, and
+  `logs/CITATION.bib` now holds only the references the text cites. It replaces the old boilerplate,
+  which ignored the preset, read the S8 settings from a file that does not exist, described an S7
+  refinement pass that is off by default, and credited rootlets registration to the wrong first
+  author.
+
+### Fixed
+- S8: the heart-rate and RVT regressors (`heart_rate`, `rvt`; on by default with physio)
+  were missing from every confounds file. S8 looked for `popp.hr`/`popp.rvt`, but FSL 6
+  `popp` writes `popp_hr.txt`/`popp_rvt.txt`, one (time, value) row per beat or breath.
+  Both names are now read, and the values are interpolated at each volume's mid-time
+  instead of being binned as if evenly sampled. Confounds files of runs with physio gain
+  these two columns.
+- QC records: each `participant` invocation into an output folder replaced S2-S9's `qc.json`
+  and `runs.jsonl` with its own runs, so the group report and downstream steps saw only the
+  last invocation; runs are now merged per run under a file lock, and `--participant-label`
+  restricts every step to the named subjects.
+- CLI: `spineprep reference-analysis` was unreachable (routed to the BIDS-App parser), then crashed
+  before running, and looked for its inputs without the dataset folder level. It now runs.
+- `CITATION.cff` said 26.0.0; it now carries the release version (checked by a test).
+- Tests: the S8 CSF aCompCor unit tests skip when `fslmeants` is absent (GitHub CI).
+- S5: a run whose `topup` failed was corrected with SyN whatever `fallback_mode` said; it now gets
+  `fallback_mode` (`none` by default), like a run without a reversed-phase-encoding pair, and the
+  run record keeps the `topup` error.
+- Physiological recordings: a `physio.json` sidecar at the dataset or subject level (BIDS
+  inheritance) was not found, so those runs got no RETROICOR, heart-rate or RVT regressors.
+- One SpinePrep run per output folder: a second run started while the first is working stops with
+  an error instead of rebuilding the input view under it. An output folder SpinePrep cannot write
+  to is reported with what to do, not a traceback.
+- S1: the run log (`runs.jsonl`) keeps the files checked by earlier invocations into the same
+  output folder, and `qc.json` lists `subjects_all_invocations`.
+- Per-level figures and the group report said vertebral levels; the levels are the PAM50 spinal
+  (segmental) levels. The metric key `vertebral_level_coverage` keeps its name.
+- Subject report: the anatomical (S2) section never appeared, because the figure search required run
+  entities that anatomical figures do not have. The confound table gains an "Other" row so its
+  families sum to the total, and the group table rounds mean FD and tSNR.
+- Methods text and output `CITATION.cff`: SpinePrep is cited by its DOI; TotalSpineSeg is named by its
+  repository instead of "[citation pending]"; SCT is given as its release and commit instead of
+  `git-HEAD-<sha>`, and SCT's bundled ANTs without the `0.0.0.0` placeholder; `CITATION.cff` points to
+  `logs/CITATION.bib`, which exists, instead of `references.bib`.
+
+### Documentation
+- Rewritten for a first-time user: a tutorial on one public subject (OpenNeuro ds005884 sub-01,
+  default settings), how-to pages, explanation pages per step checked against the code, and
+  reference pages for the command line, settings and QC schemas generated from the code (a test
+  fails when they drift). Commands in the docs are checked by a test.
+- The tutorial was followed from the website alone by a reader new to SpinePrep; what it found is
+  fixed (create the output folder before the first run, figure folders, a custom preset is mounted
+  rather than built into the image).
+- The front page is one screen. Removed: the validation page and result counts (they return with
+  the paper), a copy of other projects' documentation served under `/vendor/`, the paper's reading
+  list (`REFERENCES.md`) and the validation analysis scripts.
+
 ## [26.1.0] - 2026-10-27
 
 The main user-facing changes since 26.0.0.
@@ -74,6 +132,7 @@ preprocessing of human spinal-cord fMRI, with per-vertebral-level quality contro
   container build, and a conda-forge recipe.
 - Documentation at [spineprep.com](https://spineprep.com).
 
-[Unreleased]: https://github.com/SpinePrep/SpinePrep/compare/v26.1.0...HEAD
+[Unreleased]: https://github.com/SpinePrep/SpinePrep/compare/v26.2.0...HEAD
+[26.2.0]: https://github.com/SpinePrep/SpinePrep/releases/tag/v26.2.0
 [26.1.0]: https://github.com/SpinePrep/SpinePrep/releases/tag/v26.1.0
 [26.0.0]: https://github.com/SpinePrep/SpinePrep/releases/tag/v26.0.0

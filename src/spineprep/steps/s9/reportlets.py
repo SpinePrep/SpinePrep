@@ -179,7 +179,7 @@ def render_s9_tsnr_per_level(
 
     if not per_level_tsv.exists():
         fig, ax = plt.subplots(figsize=(10, 4), facecolor=BG)
-        _draw_header(fig, "S9 — tSNR by vertebral level", "no data", "WARN")
+        _draw_header(fig, "S9 — tSNR by spinal level", "no data", "WARN")
         ax.set_facecolor(BG); ax.axis("off")
         ax.text(0.5, 0.5, "per_level_tsnr TSV unavailable",
                 transform=ax.transAxes, ha="center", va="center",
@@ -191,7 +191,7 @@ def render_s9_tsnr_per_level(
     df = pd.read_csv(per_level_tsv, sep="\t")
     if df.empty:
         fig, ax = plt.subplots(figsize=(10, 4), facecolor=BG)
-        _draw_header(fig, "S9 — tSNR by vertebral level",
+        _draw_header(fig, "S9 — tSNR by spinal level",
                      "no PAM50 levels intersect cord in this run", "WARN")
         ax.set_facecolor(BG); ax.axis("off")
         fig.savefig(output_path, dpi=120, facecolor=BG, bbox_inches="tight")
@@ -212,7 +212,7 @@ def render_s9_tsnr_per_level(
                 f"·  PASS ≥ {pass_threshold:.0f}")
 
     fig = plt.figure(figsize=(10, 4.8), facecolor=BG)
-    _draw_header(fig, "S9 — tSNR by vertebral level (PAM50)",
+    _draw_header(fig, "S9 — tSNR by spinal level (PAM50)",
                  subtitle, status)
     ax = fig.add_axes((0.08, 0.18, 0.88, 0.68))
     _setup_dark_axes(ax)

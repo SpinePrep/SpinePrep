@@ -79,5 +79,5 @@ These are internal and may change — again, prefer the CLI for stable use.
 ## Related references
 
 - [CLI Reference](cli.md) — the supported interface.
-- [Configuration](config.md) — the policy YAML that drives each step.
-- [Schemas Reference](schemas.md) — the QC JSON each step emits.
+- [Settings](settings.md) — the policy YAML that drives each step.
+- [QC schemas](qc-schemas.md) — the QC JSON each step emits.

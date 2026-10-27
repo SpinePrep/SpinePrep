@@ -20,6 +20,7 @@ import hashlib
 from spineprep.lib.policy import active_preset
 import json
 import os
+import re
 import platform
 import socket
 import subprocess
@@ -538,7 +539,7 @@ def _build_cohort_coverage_matrix(
         ax.set_yticks(range(len(covered)))
         ax.set_yticklabels([f"{ds[:18]}/sub-{sub}"
                             for ds, sub in covered.index], fontsize=7)
-        ax.set_xlabel("Vertebral level (S7 vertebral_level_coverage)")
+        ax.set_xlabel("Spinal level (PAM50; S7 vertebral_level_coverage)")
         ax.set_title(f"Cohort coverage matrix — {covered.shape[0]} (dataset, subject) rows")
         # Cell annotations: number of runs covering
         for i in range(covered.shape[0]):
@@ -705,6 +706,18 @@ def _detect_fsl_version() -> Optional[str]:
 
 
 def _detect_sct_version() -> Optional[str]:
+    """SCT's own version string. A release installed from a shallow git clone reports
+    ``git-HEAD-<sha>``; when the image records the release it checked out (``SCT_VERSION``,
+    set in Dockerfile.spineprep), report ``<release> (git <sha7>)`` instead."""
+    v = _detect_sct_version_raw()
+    rel = os.environ.get("SCT_VERSION")
+    m = re.fullmatch(r"git-[^-]+-([0-9a-f]{7,40})", v or "")
+    if m and rel:
+        return f"{rel} (git {m.group(1)[:7]})"
+    return v
+
+
+def _detect_sct_version_raw() -> Optional[str]:
     try:
         out = subprocess.run(["sct_version"], capture_output=True, text=True, timeout=10)  # notimed: version probe, not processing work
         merged = (out.stdout or "") + "\n" + (out.stderr or "")
@@ -875,7 +888,7 @@ def _build_citation_cff(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     cff_version = recipe.get("pipeline_git_describe") or "0.0.0"
     cff = f"""cff-version: 1.2.0
-message: "If you use SpinePrep, please cite the methods listed in references.bib."
+message: "If you use SpinePrep, please cite it with this DOI and cite the methods listed in logs/CITATION.bib."
 title: SpinePrep
 abstract: >
   Cervical spinal cord fMRI preprocessing pipeline. BIDS-Derivatives
@@ -885,139 +898,31 @@ authors:
     given-names: Kiomars
     affiliation: Balgrist University Hospital / ETH Zurich / UZH
 version: {cff_version}
-date-released: "{recipe.get('timestamp_utc', '')[:10]}"
+doi: 10.5281/zenodo.21294696
 """
     out_path.write_text(cff)
 
 
-def _build_references_bib(out_path: Path) -> None:
-    """Auto-bibliography of every methods reference used in S2..S9."""
+def _build_references_bib(out_path: Path, keys: Optional[list[str]] = None) -> None:
+    """BibTeX of the methods references (``spineprep/data/references.yaml``).
+
+    ``keys`` restricts it to the references the methods text cites; None writes them all.
+    Entries carry title/journal/year/doi parsed from the store-verified citation string.
+    """
+    from spineprep.methods_text import load_references
+    import re as _re
+    refs = load_references()
+    out: list[str] = []
+    for k in (keys if keys is not None else list(refs)):
+        r = refs[k]
+        m = _re.match(r"(?P<a>.*?) \((?P<y>\d{4})\)\. (?P<t>.*)\. (?P<j>[^.]+)\.$",
+                      r["formatted"])
+        a, y, t, j = (m.group("a"), m.group("y"), m.group("t"), m.group("j")) if m else (
+            "", "", r["formatted"], "")
+        out.append(f"@article{{{k},\n  title={{{t}}},\n  author={{{a}}},\n"
+                   f"  journal={{{j}}},\n  year={{{y}}},\n  doi={{{r['doi']}}}\n}}\n")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    bib = r"""@article{kaptan2023,
-  title={Reliability of resting-state functional connectivity in the human spinal cord: Assessing the impact of distinct noise sources},
-  author={Kaptan, M. and Horn, U. and Vannesjo, S.J. and Mildner, T. and Weiskopf, N. and Finsterbusch, J. and Brooks, J.C.W. and Eippert, F.},
-  journal={NeuroImage},
-  volume={275},
-  pages={120152},
-  year={2023},
-  doi={10.1016/j.neuroimage.2023.120152}
-}
-
-@article{veraart2016,
-  title={Denoising of diffusion MRI using random matrix theory},
-  author={Veraart, J. and Novikov, D.S. and Christiaens, D. and Ades-Aron, B. and Sijbers, J. and Fieremans, E.},
-  journal={NeuroImage},
-  volume={142},
-  pages={394--406},
-  year={2016},
-  doi={10.1016/j.neuroimage.2016.08.016}
-}
-
-@article{hemmerling2025,
-  title={Data-driven denoising in spinal cord fMRI with principal component analysis (SpinalCompCor)},
-  author={Hemmerling, K.J. and others},
-  journal={Imaging Neuroscience},
-  year={2025},
-  doi={10.1162/imag.a.1143}
-}
-
-@article{eippert2017,
-  title={Denoising spinal cord fMRI data: Approaches to acquisition and analysis},
-  author={Eippert, F. and Kong, Y. and Jenkinson, M. and Tracey, I. and Brooks, J.C.W.},
-  journal={NeuroImage},
-  year={2017}
-}
-
-@article{brooks2008,
-  title={Physiological noise modelling for spinal functional magnetic resonance imaging studies},
-  author={Brooks, J.C.W. and others},
-  journal={NeuroImage},
-  year={2008}
-}
-
-@article{deleener2018,
-  title={PAM50: Unbiased multimodal template of the brainstem and spinal cord aligned with the ICBM152 space},
-  author={De Leener, B. and others},
-  journal={NeuroImage},
-  year={2018}
-}
-
-@article{valosek2024_rootlets,
-  title={Rootlets-based registration to the PAM50 spinal cord template},
-  author={Valošek, J. and others},
-  journal={Imaging Neuroscience},
-  year={2025},
-  doi={10.1162/IMAG.a.123}
-}
-
-@article{valosek2024_morphometry,
-  title={A database of the healthy human spinal cord morphometry in the PAM50 template space},
-  author={Valošek, J. and others},
-  journal={Imaging Neuroscience},
-  year={2024}
-}
-
-@article{dabbagh2024,
-  title={Reliability of task-based fMRI in the dorsal horn of the human spinal cord},
-  author={Dabbagh, A. and others},
-  journal={Imaging Neuroscience},
-  year={2024}
-}
-
-@article{forman1995,
-  title={Improved assessment of significant activation in fMRI},
-  author={Forman, S.D. and others},
-  journal={Magnetic Resonance in Medicine},
-  year={1995}
-}
-
-@article{schreiber1996,
-  title={Improved surrogate data for nonlinearity tests},
-  author={Schreiber, T. and Schmitz, A.},
-  journal={Physical Review Letters},
-  year={1996}
-}
-
-@article{behzadi2007,
-  title={A component based noise correction method (CompCor) for BOLD and perfusion based fMRI},
-  author={Behzadi, Y. and Restom, K. and Liau, J. and Liu, T.T.},
-  journal={NeuroImage},
-  year={2007}
-}
-
-@article{barry2014,
-  title={Resting-state functional connectivity in the human spinal cord},
-  author={Barry, R.L. and Smith, S.A. and Dula, A.N. and Gore, J.C.},
-  journal={eLife},
-  volume={3},
-  pages={e02812},
-  year={2014},
-  doi={10.7554/eLife.02812}
-}
-
-@article{power2014,
-  title={Methods to detect, characterize, and remove motion artifact in resting state fMRI},
-  author={Power, J.D. and others},
-  journal={NeuroImage},
-  year={2014}
-}
-
-@article{cospine2025,
-  title={CoSpine open access simultaneous cortico-spinal fMRI database of thermal pain and motor tasks},
-  author={Wei, Z. and others},
-  journal={Scientific Data},
-  year={2025},
-  doi={10.1038/s41597-025-05982-x}
-}
-
-@article{sct2017,
-  title={SCT: Spinal Cord Toolbox, an open-source software for processing spinal cord MRI data},
-  author={De Leener, B. and others},
-  journal={NeuroImage},
-  year={2017}
-}
-"""
-    out_path.write_text(bib)
+    out_path.write_text("\n".join(out))
 
 
 def _detect_code_url(project_root: Path) -> Optional[str]:
@@ -1191,231 +1096,51 @@ def _build_participants_tsv(
     return len(out_df)
 
 
-def _read_policy_yaml(project_root: Path, step_full: str) -> dict:
-    pol = project_root / "policy" / f"{step_full}.yaml"
-    if not pol.exists():
-        return {}
-    try:
-        import yaml as _yaml
-        return _yaml.safe_load(pol.read_text()) or {}
-    except Exception:
-        return {}
+def _s9_sigma_used(chain_qc: Optional[dict]) -> Optional[list[float]]:
+    """The smoothing sigma S9 recorded for its runs, when every run agrees.
+
+    The BIDS-App ``--smoothing-sigma-mm`` override reaches S9 through an environment
+    variable that the later group-level call does not see, so the run record is the truth.
+    """
+    seen = set()
+    for qc in ((chain_qc or {}).get("S9") or {}).values():
+        for r in qc.get("runs", []):
+            if r.get("sigma_mm") and r.get("status") != "FAIL":
+                seen.add(tuple(float(x) for x in r["sigma_mm"]))
+    return list(seen.pop()) if len(seen) == 1 else None
 
 
 def _build_methods_manifest(
     out_dir: Path, recipe: dict, policy: dict,
     out_md: Path, out_tex: Path, out_html: Path,
+    chain_qc: Optional[dict] = None, out_methods: Optional[Path] = None,
+    out_bib: Optional[Path] = None,
 ) -> str:
-    """Auto-emit Methods boilerplate as CITATION.{md,tex,html}.
+    """Write the methods boilerplate as CITATION.{md,tex,html} (and ``methods.md``).
 
     Naming + location follow the NiPreps convention (logs/CITATION.*;
-    fMRIPrep / sMRIPrep / ASLPrep / dMRIPrep / NiBabies all use this).
-    Policy values are read from disk so the manifest doesn't drift
-    silently from the actual pipeline (audit B9). Pandoc converts
-    md → tex/html (audit B8 — the previous regex one-liner produced
-    malformed LaTeX).
+    fMRIPrep / sMRIPrep / ASLPrep / dMRIPrep / NiBabies all use this). The text
+    comes from :mod:`spineprep.methods_text`, built from the merged policy the
+    run used (preset included) and the versions in the reproducibility receipt.
+    One text per release, not per subject: S10 runs once over the whole output
+    directory under one policy, so every subject was processed with the same
+    settings; what differs per run (a reversed-phase pair, physiological
+    recordings) is written as a condition in the text. Pandoc converts md to
+    tex/html (audit B8).
     """
+    from spineprep import methods_text
     project_root = (out_dir.parent.parent if out_dir.name.startswith("wf_")
                     else Path.cwd())
-    # Pull live values from the policy files (so the manifest tracks reality)
-    s4_pol = _read_policy_yaml(project_root, "S4_func_motion_correction")
-    s5_pol = _read_policy_yaml(project_root, "S5_func_distortion_correction")
-    s6_pol = _read_policy_yaml(project_root, "S6_func_to_anat_registration")
-    s8_pol = _read_policy_yaml(project_root, "S8_confounds_and_physio_regressors")
-    s9_pol = _read_policy_yaml(project_root, "S9_primary_functional_derivatives")
-
-    sigma = s9_pol.get("smoothing", {}).get("sigma_mm", [1, 1, 5])
-    sigma_str = "×".join(str(s) for s in sigma)
-    # These flags decide what the boilerplate may CLAIM. The text below is
-    # published as "reuse verbatim", so every sentence has to match what the
-    # shipped policy actually does. Before 2026-07-19 it described FD censoring
-    # at 0.5 mm (never configured -- both source keys are absent or null, so the
-    # `or 0.5` fallback always fired), SyN as the S5 default (now `none`),
-    # smoothing and PAM50 4D output (both disabled), and SpinalCompCor (off).
-    fd_thr = s8_pol.get("outlier_gating", {}).get("fd_outlier_threshold_mm")
-    fd_censoring = fd_thr is not None
-    smoothing_on = bool(s9_pol.get("smoothing", {}).get("enabled", False))
-    pam50_4d_on = bool(s9_pol.get("pam50_4d_output", {}).get("enabled", False))
-    spcc_on = bool(s8_pol.get("spinalcompcor", {}).get("enabled", False))
-    s5_fallback = str(s5_pol.get("mode_selection", {}).get("fallback_mode")
-                      or s5_pol.get("fallback_mode") or "none")
-    csf_n_pc = s8_pol.get("csf_acompcor", {}).get("n_components", 5)
-
-    if s5_fallback == "none":
-        s5_fallback_note = (
-            "That is, runs without a reversed-phase pair are passed through "
-            "uncorrected and reported as distortion-limited rather than "
-            "failed, which is the cord field's own practice; held-out "
-            "validation against the measured field showed image-based SyN "
-            "recovered only part of it and displaced the cord further on a "
-            "quarter of runs.")
-    else:
-        s5_fallback_note = (
-            "Runs without a fieldmap that exceed the TopUp-calibrated "
-            "displacement ceiling are flagged \"distortion-limited\" rather "
-            "than failed.")
-
-    if fd_censoring:
-        outlier_desc = (f" (Power 2014 [@power2014], FD > {fd_thr} mm "
-                        "+ Tukey IQR DVARS and refRMS)")
-    else:
-        outlier_desc = (" flagged on Tukey IQR fences over DVARS and refRMS "
-                        "(intensity-based, following the cord convention of "
-                        "Kaptan 2023 [@kaptan2023] and Dabbagh 2024 "
-                        "[@dabbagh2024]; FD does not censor)")
-
-    spcc_clause = ("; (f) SpinalCompCor (Hemmerling 2025 [@hemmerling2025])"
-                   if spcc_on else "")
-    n_conf_families = "Six" if spcc_on else "Five"
-
-    if smoothing_on:
-        s9_desc = (f"Cord-aware Gaussian smoothing via SCT "
-                   f"`sct_smooth_spinalcord` (σ = {sigma_str} mm in R-L, A-P, "
-                   f"S-I; Eippert 2017 anisotropic principle [@eippert2017]).")
-    else:
-        s9_desc = ("No spatial smoothing is applied. Smoothing is an analysis "
-                   "choice rather than neutral preprocessing and is left to "
-                   "the analyst, following fMRIPrep; it is available as an "
-                   "opt-in knob.")
-    s9_outputs = ("native + PAM50-space BOLD" if pam50_4d_on
-                  else "the preprocessed BOLD in native space (no 4D template "
-                       "resampling; the bidirectional warps and the PAM50 atlas "
-                       "in native space are provided instead)")
-
-    pipeline_v = recipe.get("pipeline_git_describe") or "0.0.0"
-    sct_v = recipe.get("sct_version") or "n/a"
-    fsl_v = recipe.get("fsl_version") or "n/a"
-    mrtrix_v = recipe.get("mrtrix_version") or "n/a"
-    nibabel_v = recipe.get("package_versions", {}).get("nibabel") or "n/a"
-
-    # MP-PCA denoising (S2B) is opt-in and per-scope. Only describe it if it
-    # actually ran in THIS release -- scan the release's S2B QC rather than the
-    # shared policy default (which says off), so the boilerplate stays truthful.
-    denoise_ran = False
-    s2b_logs = out_dir / "logs" / "S2B_func_denoise"
-    if s2b_logs.exists():
-        for qc_path in s2b_logs.glob("*/qc.json"):
-            try:
-                import json as _json
-                q = _json.loads(qc_path.read_text())
-                if q.get("enabled") and q.get("runs"):
-                    denoise_ran = True
-                    break
-            except Exception:
-                continue
-    denoise_para = (
-        f"""**Thermal-noise denoising (S2B)**: Marchenko-Pastur PCA (MP-PCA)
-denoising of the raw 4D BOLD via MRtrix3 `dwidenoise` {mrtrix_v}
-(Veraart 2016 [@veraart2016]; Cordero-Grande 2019), applied before any
-interpolation/realignment to preserve the i.i.d.-noise assumption, per
-the cord-fMRI precedent of Kaptan 2023 [@kaptan2023]. A noise map and
-in-cord tSNR gain are emitted per run.
-
-""" if denoise_ran else "")
-
-    md = f"""# Methods boilerplate (auto-generated by SpinePrep S10)
-
-> Reuse this text verbatim in your methods section. Adapt only the
-> dataset description and the citation format. Policy values shown
-> here reflect what actually ran (read live from policy YAMLs).
-
-**Pipeline**: SpinePrep {pipeline_v}.
-**Tools**: Spinal Cord Toolbox {sct_v}; FSL {fsl_v}; NiBabel {nibabel_v}{"; MRtrix3 " + mrtrix_v if denoise_ran else ""}.
-
-## Preprocessing
-
-Cervical spinal cord BOLD data were preprocessed using SpinePrep,
-a custom pipeline integrating Spinal Cord Toolbox (SCT) [@sct2017] and
-FSL Physiological Noise Modelling [@brooks2008], with templates from
-PAM50 [@deleener2018].
-
-**Anatomical (S2)**: T1w / T2w / T2\\*-MEGRE images were segmented via
-SCT contrast-agnostic spinal cord segmentation, labeled via
-TotalSpineSeg, and registered to PAM50 using rootlets-based
-registration [@valosek2024_rootlets] (falling back to disc labels).
-Dual-role anatomical model: full-FOV primary anat (T1w/T2w) for
-labeling and template registration; T2\\*-MEGRE secondary cordref for
-functional registration.
-
-{denoise_para}**Functional initialization (S3)**: BOLD reference image discovered via
-fast cord segmentation; volume cropped to a cord-centered FOV.
-Frame-level QC metrics (DVARS, refRMS) computed per Power 2014
-[@power2014].
-
-**Motion correction (S4)**: 2D slicewise translation (x, y) via SCT
-`sct_fmri_moco`, regularized along Z. Per-slice translation parameters
-emitted as 4D NIfTI for downstream confound use.
-
-**No slice-timing correction (STC) is performed**, following standard
-spinal-cord fMRI practice: the field's reference cord-only pipelines omit
-it (Eippert 2017 [@eippert2017]; Kaptan 2023 [@kaptan2023]; Spinal Cord
-Toolbox). The rationale is that resting-state and block-design signal is
-low-frequency (< 0.1 Hz), where STC has little effect; event-related task
-sensitivity is instead recovered with a hemodynamic temporal-derivative
-regressor in the GLM; and STC's temporal interpolation interacts poorly
-with the slice-wise motion and physiological correction that dominate the
-cord noise budget (the reason the HCP minimal pipeline also omits STC).
-Slice-timing metadata, when present in the BIDS sidecar, is used only to
-assign each slice its cardiac/respiratory phase for the S8 RETROICOR
-regressors.
-
-**Distortion correction (S5)**: Per-run mode is chosen automatically from
-the available fieldmaps: a reversed-phase EPI pair drives FSL TopUp;
-otherwise the configured fallback is `{s5_fallback}`. {s5_fallback_note}
-Cord A-P displacement per slice + cord Dice per slice emitted as QC.
-
-**Functional-to-anat registration (S6)**: SCT `sct_register_multimodal`
-with a cord-segmentation-driven three-stage recipe:
-`centermassrot → columnwise → bsplinesyn`. This composition is SpinePrep's
-own; SCT's default template chain is two stages, and the inserted
-`columnwise` stage and higher iteration count are SpinePrep tuning for
-cord-cropped EPI. Output: bidirectional warp
-`from-bold_to-anat_xfm.nii.gz`.
-
-**Template normalization (S7)**: Composed S2 (anat ↔ PAM50) and S6
-(bold ↔ anat) warps via `sct_concat_transfo`; refined the composite at
-the EPI level via a second `sct_register_multimodal` pass
-(`slicereg + bsplinesyn`). PAM50 atlas warped into native func space;
-no 4D BOLD resampling.
-
-**Confounds (S8)**: {n_conf_families} families assembled per BIDS-Derivatives
-convention: (a) motion (trans_x/y + derivatives + FD); (b)
-outlier one-hot regressors{outlier_desc}; (c) slicewise CSF aCompCor,
-the top {csf_n_pc} principal components of the CSF signal per slice
-(Behzadi 2007 [@behzadi2007]; per-slice cord application after Barry 2014
-[@barry2014]); (d) RETROICOR (FSL PNM popp + pnm_evs)
-[@brooks2008]; (e) cosine basis up to 1/100 Hz{spcc_clause}. All emitted as
-columns; the BOLD itself is not regressed. FD is reported but does not
-censor by default: no cord-calibrated FD threshold exists.
-
-**Primary functional derivatives (S9)**: {s9_desc} Output: {s9_outputs},
-per-vertebral-level tSNR TSV.
-
-_ROI timeseries, connectivity, and reliability (the removed ROI analysis) are
-analyst-owned downstream analysis and are not part of this preprocessing
-release as of 2026-06-11._
-
-## Citation
-
-The boilerplate above is licensed CC0 — reuse it verbatim. Cite the
-methods listed in `CITATION.bib` (auto-generated alongside this file).
-
-**If a plagiarism checker flags this text.** That is expected, and it is not a
-problem. This boilerplate is public domain (CC0) and is deliberately written to
-be reproduced word-for-word by everyone who runs SpinePrep, because editing it
-would misdescribe what the pipeline actually did and break the reproducibility
-this file exists to provide. If a reviewer or editor raises it, point them here
-and to https://spineprep.com. (This convention follows fMRIPrep, which has
-distributed a CC0 methods boilerplate on the same terms since 2018.)
-
-## Reproducibility
-
-Per-step policy SHA256 + pipeline Git SHA captured in
-`reproducibility_receipt.json`. Tool versions: SCT {sct_v}, FSL {fsl_v},
-NiBabel {nibabel_v}{", MRtrix3 " + mrtrix_v if denoise_ran else ""}. The
-JSON receipt additionally records the detected ANTs and MRtrix3 versions
-for the full environment inventory.
-"""
+    policies = methods_text.load_policies(project_root / "policy")
+    md, keys = methods_text.build_methods(
+        policies, recipe,
+        preset=recipe.get("policy_preset", active_preset()),
+        sigma_override=_s9_sigma_used(chain_qc))
+    if out_methods is not None:
+        out_methods.parent.mkdir(parents=True, exist_ok=True)
+        out_methods.write_text(md)
+    if out_bib is not None:
+        _build_references_bib(out_bib, keys)
 
     out_md.parent.mkdir(parents=True, exist_ok=True)
     out_md.write_text(md)

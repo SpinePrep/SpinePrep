@@ -79,35 +79,32 @@ def test_boilerplate_drops_retracted_claims(methods_md, claim):
     assert claim not in methods_md, f"boilerplate still claims: {claim}"
 
 
-@pytest.mark.parametrize("placeholder", ["{fd_thr}", "{sigma_str}", "{s5_fallback}",
-                                         "{s9_desc}", "{outlier_desc}"])
-def test_boilerplate_has_no_unrendered_placeholders(methods_md, placeholder):
-    assert placeholder not in methods_md
+def test_boilerplate_has_no_unrendered_placeholders(methods_md):
+    assert "{" not in methods_md.split("## References")[0]
+    assert "[@" not in methods_md
 
 
 def test_boilerplate_states_the_real_s5_default(methods_md):
-    assert "fallback is `none`" in methods_md
+    assert "other runs were not corrected" in methods_md
 
 
 def test_boilerplate_states_smoothing_is_off(methods_md):
-    assert "No spatial smoothing is applied" in methods_md
+    assert "No spatial smoothing was applied" in methods_md
 
 
-def test_boilerplate_attributes_s6_recipe_to_spineprep(methods_md):
-    assert "SpinePrep's" in methods_md and "own" in methods_md
+def test_boilerplate_does_not_credit_s6_recipe_to_kaptan(methods_md):
+    assert "Kaptan" not in methods_md.split("## References")[0]
 
 
 def test_boilerplate_says_fd_does_not_censor(methods_md):
-    assert "FD does not censor" in methods_md or "does not censor" in methods_md
+    assert "FD was not used to flag volumes" in methods_md
 
 
-def test_every_cited_bib_key_is_defined(methods_md):
-    """A dangling @key renders as a broken citation in the paper."""
+def test_every_cited_reference_is_listed(methods_md):
+    """A citation number with no reference entry renders as a broken citation."""
     import re
-    from spineprep.steps.s10 import process as s10p
-    src = Path(s10p.__file__).read_text()
-    cited = set(re.findall(r"\[@([A-Za-z0-9_]+)\]", methods_md))
+    body, refs = methods_md.split("## References")
+    cited = {int(x) for g in re.findall(r"\[(\d+(?:, \d+)*)\]", body) for x in g.split(", ")}
     assert cited, "no citations found -- test would be vacuous"
-    missing = [k for k in sorted(cited) if f"@article{{{k}," not in src
-               and f"@misc{{{k}," not in src and f"@software{{{k}," not in src]
-    assert not missing, f"cited but undefined in the bibliography: {missing}"
+    listed = {int(n) for n in re.findall(r"^(\d+)\. ", refs, flags=re.M)}
+    assert cited == listed

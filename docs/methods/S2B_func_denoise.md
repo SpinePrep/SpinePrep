@@ -3,142 +3,101 @@ search:
   boost: 2
 ---
 
-# S2B: Functional Denoise (optional)
+# S2B: Functional denoising (optional)
 
-**Step Code:** `S2B_func_denoise`
-**Depends on:** S1 (Input Verify)
-**Required by:** S3 (Func Init & Crop) — consumes the denoised series when present
-**Default state:** OFF (opt-in)
+S2B removes thermal noise from the raw BOLD series with Marchenko-Pastur principal
+component analysis (MP-PCA). It is off by default.
 
----
+## What it does
 
-## Purpose
+MP-PCA (Veraart et al., 2016) slides a small 3D window through the image, takes
+the principal components of each window's voxel-by-time matrix, and discards the
+components whose eigenvalues fall within the Marchenko-Pastur distribution
+expected from noise of constant level. The method was developed for diffusion
+MRI. In cervical cord fMRI, adding MP-PCA before motion correction raised grey
+matter tSNR in Kaptan et al. (2023).
 
-S2B optionally removes **thermal noise** — the random, structureless electronic
-noise the scanner adds to every voxel — from the raw functional time series
-before any other functional processing. Thermal noise is a large share of the
-moment-to-moment fluctuation in the tiny spinal cord, so suppressing it can
-meaningfully raise the temporal signal-to-noise ratio (tSNR), the basic measure
-of how stable a voxel's signal is over time.
+S2B runs `dwidenoise` from MRtrix3 (Tournier et al., 2019) on each run's raw 4D
+BOLD, before any other functional step. The noise model assumes that the noise is
+independent between voxels, which holds only before interpolation, so the series
+is denoised before S3 crops it and S4 resamples it. When `dwidenoise` fails on a
+run, the run is marked FAIL in the S2B record and S3 reads its raw series; when it
+fails on every run (for example because `dwidenoise` is not installed), the
+participant level stops after S2B.
 
-The step is **disabled by default**. When off, it is a clean passthrough: it
-emits a PASS with no outputs and S3 simply reads the raw BOLD. It is opt-in
-because, on thin cord data, aggressive denoising can also remove real signal
-(see Caveats), so it ships behind QC that the human must eyeball.
+When the step is off it writes nothing, reports PASS, and S3 reads the raw BOLD.
 
----
+## Parameters
 
-## Algorithm
+The defaults are in `policy/S2B_func_denoise.yaml`
+([settings reference](../reference/settings.md#policys2b_func_denoiseyaml)).
 
-S2B runs **MP-PCA** (Marchenko–Pastur Principal Component Analysis) via MRtrix3's
-`dwidenoise`. The method slides a small 3D patch through the image, decomposes
-each patch's voxel-by-time matrix into principal components, and discards the
-components whose strength is consistent with pure noise (predicted by random-
-matrix theory). What remains is the signal estimate; the difference is the
-removed noise.
+`enabled`
+: Run the step. Default `false`. The `cospi` preset sets `true`.
 
-- **Tool:** `dwidenoise` (MRtrix3), the reference MP-PCA implementation.
-- **Why first:** MP-PCA assumes independent, identically-distributed noise across
-  voxels. That assumption holds only on the **rawest, non-interpolated** data, so
-  S2B runs at the very head of the functional chain — before S3 cropping and S4
-  motion correction, both of which resample and correlate neighbouring voxels.
-- **Patch size (`extent`):** unset by default, so `dwidenoise` auto-sizes the
-  smallest isotropic patch that exceeds the volume count (e.g. 7×7×7 for ≤343
-  volumes), keeping voxels ≥ volumes as the method requires.
-- **Failure handling:** any `dwidenoise` error falls back to the raw series; the
-  chain never breaks on an optional step.
+`extent`
+: Window size as `x,y,z`. Default unset, which lets `dwidenoise` choose the
+smallest isotropic window with more voxels than the series has volumes (7×7×7 for
+up to 343 volumes).
 
-### Literature basis
+`nthreads`
+: Threads for `dwidenoise`, which ignores `OMP_NUM_THREADS`. Default `1`; the
+`cospi` preset sets `8`.
 
-- **MP-PCA:** Veraart et al., *NeuroImage* 142:394–406 (2016).
-- **Spinal-cord precedent:** Kaptan, Eippert et al., *NeuroImage* (2023) report
-  a whole-cord tSNR gain; on the in-house balgrist cohort we measured roughly
-  +50% in-cord tSNR.
+`qc_thresholds.warn_residual_corr`, `fail_residual_corr`
+: Bands of the residual-structure check (below). Defaults `0.4` and `0.6`.
 
----
+`qc_thresholds.warn_min_tsnr_gain_pct`
+: A tSNR change below this percentage warns. Default `0.0`.
 
-## Caveats (why it is opt-in)
+## Inputs and outputs
 
-- Magnitude MRI data has a **Rician** (non-Gaussian) noise floor; MP-PCA does not
-  correct for it.
-- Low-rank denoising can cause activation **"spreading"** (blurring of true
-  signal into neighbours).
-- Patch mixing of cord, CSF and surrounding tissue in the very thin cord is
-  unstudied for fMRI — which is exactly why the residual-structure QC below
-  exists.
+The input is each run's raw 4D BOLD, found through the S1 inventory. Per run, S2B
+writes `denoise/<run_id>/desc-denoised_bold.nii.gz`, which S3 reads when present,
+and the estimated noise map `denoise/<run_id>/work/denoise_noise_map.nii.gz`. The
+QC record is `logs/S2B_func_denoise/<dataset>/qc.json`.
 
----
+## Quality control
 
-## QC Reportlets
+Two measures are recorded per run. The tSNR change is the percentage change of the
+median tSNR (temporal mean over temporal standard deviation) in a coarse tissue
+mask, the voxels whose temporal mean exceeds the 60th percentile of non-zero
+voxels; it is not restricted to the cord. A change below 0 % warns. The residual
+structure is the Pearson correlation, over the brighter half of the image, between
+the temporal standard deviation of the removed signal (raw minus denoised) and the
+temporal mean image. Removed noise should carry no anatomy, so a run warns above
+0.4 and fails above 0.6.
 
-S2B emits three reportlets per run. One look should tell you whether denoising
-helped or quietly removed signal.
+Three figures, under `derivatives/spineprep/<dataset>/sub-<id>/figures/`, show the
+result: `desc-S2B_noise_sigma` (the noise map, expected to be smooth and free of
+anatomy), `desc-S2B_tsnr_before_after` (tSNR on matched slices), and
+`desc-S2B_residual_structure` (the temporal standard deviation of the removed
+signal; visible cord or CSF here means signal was removed).
 
-1. **Noise sigma map** (`desc-S2B_noise_sigma.png`) — where, and how much,
-   thermal noise was estimated across the image. A healthy map is flat and
-   anatomy-free.
-2. **tSNR before vs. after** (`desc-S2B_tsnr_before_after.png`) — temporal SNR
-   on matched slices and colorbar, annotated with the median tSNR gain. tSNR
-   should visibly rise.
-3. **Residual-structure check** (`desc-S2B_residual_structure.png`) — the
-   temporal standard deviation of the **removed** signal (raw minus denoised).
-   This must look like structureless noise. If cord or CSF anatomy is visible
-   here, real signal was removed (over-denoising).
+## Limitations
 
----
-
-## Step Metric
-
-The step-local truth metric is the **in-cord median tSNR gain (%)** from before
-to after denoising. The step also reports a **residual-structure correlation** —
-the correlation between the removed-noise map and the mean image — which gates
-over-denoising directly.
-
-| Metric | PASS | WARN | FAIL |
-|--------|------|------|------|
-| tSNR gain (%) | improves | below 0% gain | — |
-| residual-structure correlation | ≤ 0.4 | 0.4–0.6 | > 0.6 (anatomy leaked → over-denoising) |
-
-A negative tSNR gain warns (denoising did little or hurt); a residual that
-correlates strongly with anatomy fails the run.
-
----
-
-## Outputs
-
-```
-<workfolder>/denoise/<run_id>/
-├── desc-denoised_bold.nii.gz    # denoised 4D series (S3 reads this when present)
-└── denoise_noise_map.nii.gz     # estimated noise (sigma) map
-
-derivatives/spineprep/{dataset}/sub-{id}/figures/
-├── sub-{id}_..._desc-S2B_noise_sigma.png
-├── sub-{id}_..._desc-S2B_tsnr_before_after.png
-└── sub-{id}_..._desc-S2B_residual_structure.png
-```
-
-When denoising is disabled, no outputs are written and S3 falls back to the raw
-BOLD.
-
----
-
-## Policy
-
-Key knobs in `policy/S2B_func_denoise.yaml`:
-
-- `enabled: false` — opt-in master switch.
-- `nthreads: 1` — `dwidenoise`'s own thread pool (it ignores `OMP_NUM_THREADS`).
-- `extent: null` — auto-size the patch.
-- `qc_thresholds.warn_residual_corr: 0.4`, `fail_residual_corr: 0.6`,
-  `warn_min_tsnr_gain_pct: 0.0`.
-
----
+Magnitude images have a Rician noise floor, and `dwidenoise` does not correct the
+resulting bias (Veraart et al., 2016, treat it separately). MP-PCA denoising of
+fMRI can spread activation in space, by an amount that depends on tSNR (Fernandes
+et al., 2023, in rodent data). Its effect on the boundary between the small cord
+and the surrounding CSF has not been characterised, which is why the residual
+check exists and why the step is off by default. The tSNR change is measured over
+the whole tissue mask, not the cord.
 
 ## References
 
-1. **MP-PCA:** Veraart et al. *NeuroImage* 142:394–406 (2016). [DOI](https://doi.org/10.1016/j.neuroimage.2016.08.016)
-2. **Cord tSNR gain:** Kaptan, Eippert et al. *NeuroImage* (2023).
+- Fernandes FF, Olesen JL, Jespersen SN, et al. (2023). MP-PCA denoising of fMRI
+  time-series data can lead to artificial activation "spreading". NeuroImage.
+  doi:10.1016/j.neuroimage.2023.120118
+- Kaptan M, Horn U, Vannesjo SJ, et al. (2023). Reliability of resting-state
+  functional connectivity in the human spinal cord: Assessing the impact of
+  distinct noise sources. NeuroImage. doi:10.1016/j.neuroimage.2023.120152
+- Tournier J-D, Smith R, Raffelt D, et al. (2019). MRtrix3: A fast, flexible and
+  open software framework for medical image processing and visualisation.
+  NeuroImage. doi:10.1016/j.neuroimage.2019.116137
+- Veraart J, Novikov DS, Christiaens D, et al. (2016). Denoising of diffusion MRI
+  using random matrix theory. NeuroImage. doi:10.1016/j.neuroimage.2016.08.016
 
 ---
-
-*Last updated: June 2026*
+*Checked against `src/spineprep/steps/s2b/`, `src/spineprep/lib/denoise.py`,
+`policy/S2B_func_denoise.yaml` and a 26.1.0 output tree on 2026-10-27.*

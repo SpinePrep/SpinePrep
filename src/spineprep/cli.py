@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     # `run`/`check` subcommands remain the internal interface.
     import sys as _sys
     _argv = list(_sys.argv[1:] if argv is None else argv)
-    if _argv and _argv[0] not in ("run", "check") and not _argv[0].startswith("-"):
+    if _argv and _argv[0] not in ("run", "check", "reference-analysis") and not _argv[0].startswith("-"):
         from spineprep.bids_app import main_bids_app
         return main_bids_app(_argv)
 
@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("No command provided.")
         return 2
 
-    step: str = args.step
+    step: str = getattr(args, "step", "")
 
     if args.command == "run":
         if step == "S0_SETUP":

@@ -1,221 +1,179 @@
-# Install & Use
+# Tutorial: preprocess one subject
 
-A complete guide to installing SpinePrep and processing your own data.
+This tutorial builds the SpinePrep container, preprocesses one subject of a public dataset with
+the default settings, opens the QC report and finds the citation text. It uses Docker; for
+Apptainer, see [Apptainer on HPC](howto/apptainer.md).
 
-## System Requirements
+## What you need
 
-| Component | Requirement |
-|-----------|-------------|
-| **OS** | Linux (recommended), macOS, Windows with WSL2 |
-| **Python** | 3.11+ |
-| **Container** | Docker 20.10+ or Apptainer 1.0+ |
-| **RAM** | 8 GB minimum, 16 GB recommended |
-| **Disk** | 20 GB for containers + space for data |
+- Docker, git, Python 3 with `pip`, and about 21 GB of free disk: 19 GB for the image, 0.5 GB for
+  the subject's data and about 1 GB for the outputs.
 
-## Installation
+The example is subject `sub-01` of the CoSpine motor dataset,
+[OpenNeuro ds005884](https://openneuro.org/datasets/ds005884)
+([doi:10.18112/openneuro.ds005884.v1.1.0](https://doi.org/10.18112/openneuro.ds005884.v1.1.0),
+CC0). It has a T1-weighted image, a reversed-phase-encoding fieldmap pair for each task, and two
+motor task runs (`task-motorL`, `task-motorR`), each with pulse and respiratory recordings.
 
-### Step 1: Clone Repository
+SpinePrep was developed and tested on cervical spinal-cord EPI-BOLD at 3 T. Data at another field
+strength, or from a sequence that does not look like EPI, are processed with a warning. Your own
+dataset needs, for each subject, at least one functional run (`func/*_bold.nii.gz` with its JSON
+sidecar) and one anatomical image of the cervical cord (`anat/*_T2w`, `*_T1w` or `*_T2star`);
+physiological recordings and fieldmaps are used when present.
 
+## 1. Build the image
+
+SpinePrep is distributed as a build recipe rather than a prebuilt image: the image installs FSL,
+whose licence you accept directly when you build it.
+
+<!-- doc-command -->
 ```bash
 git clone https://github.com/SpinePrep/SpinePrep.git
 cd SpinePrep
+git checkout v{{ version }}
+docker build -f Dockerfile.spineprep \
+  --build-arg GIT_SHA=$(git rev-parse HEAD) \
+  --build-arg GIT_DESCRIBE=$(git describe --always --tags) \
+  -t spineprep:{{ version }} .
 ```
 
-### Step 2: Install Python Dependencies
+The build downloads the Spinal Cord Toolbox (SCT), FSL, MRtrix3 and the SCT segmentation models,
+and takes tens of minutes. The two `--build-arg` values record the SpinePrep commit in the
+reproducibility receipt; without them the receipt says `unknown`.
 
+Check the image:
+
+<!-- doc-command -->
 ```bash
-# Install Poetry (if not already installed)
-pip install poetry
-
-# Install SpinePrep
-poetry install
+docker run --rm spineprep:{{ version }} --version
 ```
 
-### Step 3: Pull Container Images
+Then leave the clone; the rest of the tutorial runs in its parent folder:
 
-SpinePrep uses containerized neuroimaging tools:
-
+<!-- doc-command -->
 ```bash
-# Required: Spinal Cord Toolbox
-docker pull vnmd/spinalcordtoolbox_7.2:20251215
-
-# Optional: Additional tools for advanced processing
-docker pull vnmd/fsl_6.0.7.18_20250928
-docker pull vnmd/ants_2.6.0_20250424
+cd ..
 ```
 
-### Step 4: Verify Installation
+## 2. Download the example subject
 
+[openneuro-py](https://github.com/hoechenberger/openneuro-py) downloads part of an OpenNeuro
+dataset. `--include` limits the download to one subject; the dataset's top-level BIDS files are
+always downloaded as well.
+
+<!-- doc-command -->
 ```bash
-poetry run spineprep run S0_SETUP --project-root .
+pip install openneuro-py
+openneuro-py download --dataset=ds005884 --include=sub-01 --target-dir=ds005884
 ```
 
-Expected output: `status: PASS`
+## 3. Run one subject
 
----
+The `participant` level runs steps S1 to S9 for the subjects you name. Labels are given without
+the `sub-` prefix.
 
-## Prepare Your Data
-
-### BIDS Format
-
-Your data must be in [BIDS format](https://bids.neuroimaging.io/):
-
-```
-my_dataset/
-├── dataset_description.json
-├── participants.tsv
-├── sub-01/
-│   ├── anat/
-│   │   └── sub-01_T2w.nii.gz
-│   └── func/
-│       ├── sub-01_task-motor_bold.nii.gz
-│       └── sub-01_task-motor_bold.json
-└── sub-02/
-    └── ...
-```
-
-### Minimum Requirements
-
-- At least one anatomical image (T2w preferred, T1w accepted)
-- At least one functional run (4D NIfTI)
-- Valid JSON sidecar with acquisition parameters
-
----
-
-## Run the Pipeline
-
-### Option A: Process Ad-Hoc Dataset
-
-For a one-off dataset not in the manifest:
-
+<!-- doc-command -->
 ```bash
-# Step 1: Validate inputs
-poetry run spineprep run S1_input_verify \
-  --bids-root /path/to/my_dataset \
-  --out work/my_analysis
-
-# Step 2: Anatomical processing
-poetry run spineprep run S2_anat_cordref \
-  --bids-root /path/to/my_dataset \
-  --out work/my_analysis
-
-# Step 3: Functional initialization
-poetry run spineprep run S3_func_init_and_crop \
-  --bids-root /path/to/my_dataset \
-  --out work/my_analysis
+mkdir -p out
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$PWD/ds005884":/bids:ro -v "$PWD/out":/out \
+  spineprep:{{ version }} /bids /out participant --participant-label 01
 ```
 
-### Option B: Process Registered Dataset
+`--user` makes the output files yours instead of root's. Create the output folder first: if it does not exist, Docker creates it owned by root and SpinePrep cannot write to it. If files in the BIDS folder are symbolic
+links to another location, mount that location as well, read-only and at the same path inside the
+container, or the links will not resolve.
 
-For datasets registered in `policy/datasets.yaml`:
+SpinePrep first checks the input and stops with a list of every problem it found (no subjects, an
+unknown label, a subject without functional or anatomical data, an unreadable NIfTI). Warnings,
+for example a subject without physiological recordings, do not stop the run. Each step then prints
+one line, and a step that fails QC for some runs reports them and continues with the rest.
 
+For this subject, S5 finds the fieldmap pairs and corrects both runs with FSL `topup`, and S8 adds
+the physiological regressors. With 8 CPU cores the participant level took about 30 minutes, and
+the image build about 10 minutes.
+
+The output folder now contains `derivatives/spineprep/`, `logs/`, `work/` and a few other folders
+described in [Outputs](reference/outputs.md).
+
+## 4. Run the group level
+
+The QC reports are written by the `group` level (S10), which reads everything already in the
+output folder. Run it after the participant level:
+
+<!-- doc-command -->
 ```bash
-# Configure local path
-echo "my_dataset_key: /path/to/my_dataset" >> config/datasets_local.yaml
-
-# Run with dataset key
-poetry run spineprep run S1_input_verify \
-  --dataset-key my_dataset_key \
-  --datasets-local config/datasets_local.yaml \
-  --out work/my_analysis
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "$PWD/ds005884":/bids:ro -v "$PWD/out":/out \
+  spineprep:{{ version }} /bids /out group
 ```
 
----
+## 5. Read the QC report
 
-## Sample Datasets
+SpinePrep names the dataset after the input folder: `bidsapp_` followed by the folder name in lower
+case. Mounted at `/bids`, the dataset is `bidsapp_bids`, and the subject report is
 
-SpinePrep includes built-in access to OpenNeuro validation datasets:
-
-| Dataset | Task | Download Command |
-|---------|------|------------------|
-| ds005884 | Motor | `poetry run spineprep download-sample --dataset ds005884` |
-| ds005883 | Pain | `poetry run spineprep download-sample --dataset ds005883` |
-| ds004386 | Rest | `poetry run spineprep download-sample --dataset ds004386` |
-| ds004616 | Hand Grasp | `poetry run spineprep download-sample --dataset ds004616` |
-
----
-
-## Understanding Outputs
-
-### Directory Structure
-
-```
-work/my_analysis/
-├── derivatives/
-│   └── spineprep/
-│       ├── dataset_description.json
-│       ├── qc_dashboard.html          # Interactive QC viewer
-│       └── sub-01/
-│           ├── anat/
-│           │   ├── sub-01_desc-cordref_T2w.nii.gz
-│           │   ├── sub-01_desc-cord_dseg.nii.gz
-│           │   └── sub-01_desc-vertebral_labels.nii.gz
-│           ├── func/
-│           │   └── (after S4+)
-│           └── figures/
-│               ├── sub-01_desc-S2_crop_box_sagittal.png
-│               └── sub-01_desc-S2_cordmask_montage.png
-├── logs/
-│   └── S{N}_{step}/
-│       ├── qc.json                     # Machine-readable QC
-│       └── runs.jsonl                  # Per-run records
-└── work/
-    └── S{N}_{step}/                    # Intermediate files
+```text
+out/derivatives/spineprep/bidsapp_bids/sub-01/sub-01_qc_report.html
 ```
 
-### QC Dashboard
+Open it in a browser; it needs no server. The report has four parts.
 
-Open `qc_dashboard.html` in your browser for interactive QC:
+Summary
+:   An advisory recommendation (`include`, `review` or `exclude`) with its reason, the mean
+    framewise displacement, the median in-cord tSNR, and one PASS/WARN/FAIL chip per step. A run
+    that failed a step, or a median in-cord tSNR below the floor set in
+    `policy/S10_qc_aggregation_and_release.yaml`, moves the subject to `review`. The
+    recommendation does not remove anything.
 
-- Overview of all subjects and steps
-- Click to expand individual reportlets
-- Filter by status (PASS/WARN/FAIL)
+Anatomical reference (S2)
+:   The cord segmentation, vertebral labels and PAM50 registration. The cord outline should follow
+    the cord on every slice, and the template levels should land on the matching vertebrae.
 
-### QC Status Codes
+Functional runs
+:   One card per run with the step chips, the headline figures of S4, S5 and S9, a table of
+    metrics, and a note naming the step and reason for any run that did not pass.
 
-| Status | Action |
-|--------|--------|
-| **PASS** | Proceed to next step |
-| **WARN** | Review reportlets, may proceed with caution |
-| **FAIL** | Investigate issue before proceeding |
+Confound model (S8)
+:   The columns of the confound table to use in a GLM.
 
----
+![S2 cord segmentation montage: sagittal view with the cord mask in red and axial slices along the cord](assets/qc/S2_cordmask_montage_example.png){ width="320" }
 
-## Troubleshooting
+Each figure in the report is also a PNG, named after the run and the step (for example
+`sub-01_task-motorL_desc-S4_motion_traces.png`). Figures of S3 to S6 are in
+`derivatives/spineprep/sub-01/figures/`; those of S2 and S7 to S9 are in
+`derivatives/spineprep/bidsapp_bids/sub-01/figures/`. The per-step reasoning
+behind each figure is in the [Explanation](methods/overview.md) pages.
 
-### Container Not Found
+The group level also writes `group_report_bidsapp_bids.html` (inclusion table, metric
+distributions, per-level views, run attrition through the chain) and `release_report.html`, which
+links every report, in `derivatives/spineprep/`.
 
-```
-Error: Cannot find container image vnmd/spinalcordtoolbox_7.2
-```
+## 6. Use the outputs
 
-**Solution**: Pull the required images:
-```bash
-docker pull vnmd/spinalcordtoolbox_7.2:20251215
-```
+For a first-level analysis in native space, each run has
 
-### Cord Segmentation Fails
+- `desc-preproc_bold.nii.gz`: motion- and distortion-corrected BOLD, not smoothed by default;
+- `desc-confounds_timeseries.tsv` and its JSON sidecar describing every column;
+- `desc-PAM50cord_mask`, `desc-PAM50spinallevels` and the other template masks, already in the
+  run's native space;
+- `from-bold_to-PAM50_xfm.nii.gz` and its inverse, to move results to and from the PAM50 template.
 
-```
-FAIL: Discovery segmentation has 5 slices, but minimum 20 slices required
-```
+They are under `derivatives/spineprep/bidsapp_bids/sub-01/func/`, named after the input run, for
+example `sub-01_task-motorL_desc-preproc_bold.nii.gz`. The full list is in
+[Outputs](reference/outputs.md).
 
-**Solution**: Check that anatomical image covers sufficient spinal cord. May need to acquire with larger FOV.
+## 7. Cite
 
-### Memory Error
+The group level writes a methods paragraph for this run, built from the settings it used and the
+tool versions it recorded, to `derivatives/spineprep/methods.md`; the same text and its references
+are in `derivatives/spineprep/logs/CITATION.{md,tex,html,bib}`. It is released under CC0 and may be
+copied into a methods section. How to cite SpinePrep
+itself is on the [Cite](cite.md) page.
 
-```
-MemoryError: Unable to allocate array
-```
+## Next
 
-**Solution**: Close other applications or use a machine with more RAM.
-
----
-
-## Next Steps
-
-| Goal | Page |
-|------|------|
-| Understand algorithms | [Methods Overview](methods/overview.md) |
-| CLI options | [CLI Reference](reference/cli.md) |
-| Contribute | [Contribute](contributing.md) |
+- [Use a preset](howto/presets.md) to run with a study's settings.
+- [Run a subset of subjects](howto/subset.md) and [the group level](howto/group.md) for a full
+  dataset.
+- [Command line](reference/cli.md) for every option.

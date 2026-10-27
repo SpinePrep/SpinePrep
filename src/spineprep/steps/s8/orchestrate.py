@@ -18,6 +18,7 @@ from spineprep.lib.policy import read_policy_yaml
 
 from .process import run_S8_confounds_and_physio_regressors
 from spineprep.lib.chain_scope import chain_scope
+from spineprep.lib.qc_record import write_step_record
 from spineprep.lib.run import only_subjects
 
 logger = logging.getLogger(__name__)
@@ -246,10 +247,10 @@ def _find_frame_metrics(out_dir: Path, run_id: str) -> Optional[Path]:
 
 def _find_physio(bids_root: Optional[Path], subject: str,
                  session: Optional[str], run_id: str
-                 ) -> list[tuple[Path, Path]]:
+                 ) -> list[tuple[Path, dict]]:
     """BIDS source: <bids_root>/sub-XX/[ses-YY]/func/*_physio.tsv.gz + json.
 
-    Returns a list of (tsv_gz, json) pairs. BIDS allows multi-recording
+    Returns a list of (tsv_gz, metadata) pairs; the metadata follows BIDS inheritance. BIDS allows multi-recording
     convention where pulse and respiratory live in separate files, named
     `*_recording-{pulse|cardiac|ecg}_physio.tsv.gz` and `_recording-
     {respiratory|resp}_physio.tsv.gz`. We return all matching pairs and
@@ -264,14 +265,13 @@ def _find_physio(bids_root: Optional[Path], subject: str,
     func_dir = func_dir / "func"
     if not func_dir.exists():
         return []
-    pairs: list[tuple[Path, Path]] = []
+    from spineprep.lib.bids_sidecar import inherited_metadata
+    pairs: list[tuple[Path, dict]] = []
     for tsv in sorted(func_dir.glob(f"{run_id}*_physio.tsv.gz")):
-        js = tsv.with_suffix("").with_suffix(".json")
-        if not js.exists():
-            stem = tsv.name.replace("_physio.tsv.gz", "_physio.json")
-            js = func_dir / stem
-        if js.exists():
-            pairs.append((tsv, js))
+        # The sidecar may sit next to the file or higher up (BIDS inheritance).
+        meta = inherited_metadata(tsv, bids_root)
+        if meta is not None:
+            pairs.append((tsv, meta))
     return pairs
 
 
@@ -466,30 +466,10 @@ def run_S8(
         )
         results.append(res)
 
-    # Aggregate
-    n_pass = sum(1 for r in results if r.get("status") == "PASS")
-    n_warn = sum(1 for r in results if r.get("status") == "WARN")
-    n_fail = sum(1 for r in results if r.get("status") == "FAIL")
-    if results and n_pass + n_warn == len(results) and n_fail == 0:
-        top_status = "PASS" if n_warn == 0 else "WARN"
-        msg = None if n_warn == 0 else f"{n_warn} runs WARN out of {len(results)}"
-    elif n_pass + n_warn > 0:
-        top_status = "WARN"
-        msg = f"{n_fail} failed, {n_warn} warned out of {len(results)} runs"
-    else:
-        top_status = "FAIL"
-        msg = f"all {len(results)} runs failed" if results else "no runs processed"
-
-    qc_dir = out_path / "logs" / "S8_confounds_and_physio_regressors" / dataset_key
-    qc_dir.mkdir(parents=True, exist_ok=True)
-    qc_path = qc_dir / "qc.json"
-    qc_path.write_text(json.dumps({
-        "dataset_key": dataset_key,
-        "step_code": "S8_confounds_and_physio_regressors",
-        "status": top_status,
-        "failure_message": msg,
-        "runs": results,
-    }, indent=2, default=str))
+    # Merged into the record other invocations wrote (keyed by run); the
+    # returned verdict is this invocation's runs.
+    qc_path = out_path / "logs" / "S8_confounds_and_physio_regressors" / dataset_key / "qc.json"
+    top_status, msg = write_step_record(qc_path, dataset_key, "S8_confounds_and_physio_regressors", results)
 
     from spineprep.qc_dashboard import generate_dashboard_safe
     generate_dashboard_safe(out_path)

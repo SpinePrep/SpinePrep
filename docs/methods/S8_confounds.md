@@ -3,177 +3,156 @@ search:
   boost: 2
 ---
 
-# S8: Confounds and physiological regressors
+# S8: Confounds
 
-S8 builds the nuisance regressor matrix for each functional run and writes it as a
-table for the downstream general linear model. It regresses nothing itself and
-does not resample the BOLD.
+S8 builds one confound table per run in native functional space. It regresses
+nothing out of the data; the table is for the analyst's model.
 
 ## What it does
 
-S8 computes the time-courses an analyst removes from the BOLD signal so that
-physiological pulsation, motion and scanner drift are not mistaken for neural
-activity. The regressors are built in native functional space and written to one
-BIDS-Derivatives `*_desc-confounds_timeseries.tsv` per run, with a JSON sidecar
-describing each column. The pipeline never temporally resamples the BOLD; the
-slice-timing metadata is used only to phase the RETROICOR regressors, following
-the cord-fMRI field standard of leaving the timeseries unfiltered and native
-(Eippert et al., 2017; Kaptan et al., 2023).
+The table, `desc-confounds_timeseries.tsv`, has one row per volume of the S9
+series and these column families:
 
-## Regressor families
+Motion
+: `trans_x`, `trans_y` (mm): the S4 bulk translation plus the mean over slices of
+the slice-wise translation; their first derivatives (`*_derivative1`); and
+`framewise_displacement` as computed in [S4](S4_motion_correction.md).
 
-S8 emits four families by default, mixing single columns and per-slice columns. The
-CSF and RETROICOR families are computed per slice because cord GLMs are often fit
-slice by slice.
+Frame metrics and outliers
+: `dvars` and `ref_rms` from S3, and one indicator column `motion_outlier_NN` per
+flagged volume. A volume is flagged when DVARS or refRMS exceeds the box-plot fence
+of its run (75th percentile plus 1.5 interquartile ranges). The cord studies that
+flag on the same two metrics use the run mean plus two (Kaptan et al., 2023) or
+three (Dabbagh et al., 2024) standard deviations. Framewise displacement does not
+flag volumes by default (see S4).
 
-Motion. Two translations, `trans_x` and `trans_y`, taken as the slice-mean
-in-plane translation per volume from S4, plus their first derivatives. This
-matches the cord field: Kaptan et al. (2023) regress exactly the slice-wise x and y
-translations, because the axial-slice cord motion correction estimates only
-in-plane translation. The through-plane and rotational terms of a full brain
-motion model are not estimated for the cord and are not emitted. Framewise
-displacement is reported but is **not** a regressor and does **not** flag frames.
+CSF
+: `csf_sliceNN_pcK`: per slice, the first five principal components of the CSF
+time series, computed with FSL `fslmeants --eig` after removing a constant and a
+linear trend per voxel (CompCor; Behzadi et al., 2007). The CSF mask is the S2
+spinal canal minus the S2 cord, brought into functional space with the S6 inverse
+warp, or the PAM50 CSF mask from S7 when those are not available. Slices with fewer
+than five CSF voxels, or with no acquired signal, get no columns. A per-slice PCA
+of CSF voxels follows Barry et al. (2014); Kaptan et al. (2023) instead derive one
+slice-specific CSF regressor from the voxels of highest variance. The number of
+components, five, is SpinePrep's choice.
 
-Outliers. One-hot spike regressors for frames flagged by DVARS or reference-RMS
-above a within-run box-plot fence (third quartile plus 1.5 times the interquartile
-range), the default rule of FSL `fsl_motion_outliers`. Censoring is on these
-intensity metrics only, as in the cord field (Kaptan et al., 2023, censor on
-DVARS/refRMS at two standard deviations; Dabbagh et al., 2024, at three). An
-absolute framewise-displacement threshold is deliberately not used; the evidence
-is in the S4 audit.
+Physiological noise (RETROICOR)
+: When the BIDS dataset has `_physio.tsv.gz` recordings and slice timing, cardiac
+and respiratory regressors are built with FSL PNM (`popp`, then `pnm_evs`), which
+models physiological noise slice by slice for the spinal cord (Brooks et al., 2008)
+following RETROICOR (Glover et al., 2000). With fourth-order cardiac and respiratory
+terms and their interactions there are 32 regressors per slice, the set used by
+Kaptan et al. (2023). For runs of fewer than 200 volumes the interaction terms are
+dropped, leaving 16. Each regressor is averaged over slices into one column
+(`retroicor_evevNNN`). Heart rate and respiratory volume per time (`heart_rate`,
+`rvt`) are added as two further columns. The recordings are aligned to the series
+after the S3 volume removal. When `SliceTiming` does not match the number of
+slices, a uniform interleaved order is assumed.
 
-CSF regressors. The top five principal components of the cerebrospinal-fluid
-signal in each slice (`csf_slice{z}_pc{k}`), computed with FSL `fslmeants --eig`
-after per-voxel constant-and-linear detrending. This is the aCompCor idea (Behzadi
-et al., 2007) applied slice by slice to a subject-specific CSF mask (the S2 canal
-segmentation minus cord, warped to native functional space through S6, falling
-back to the PAM50 CSF mask). Applying the component analysis per slice suits the
-cord, where the CSF space is a thin ring that changes shape along the cord axis; a
-single volume-wide analysis would blur those differences, and it has a cord
-precedent in Barry et al. (2014), which ran a per-slice CSF component analysis
-with an adaptive two to six components. The fixed count of five is SpinePrep's own
-choice and is not a published value. The cord field's majority CSF regressor is
-different again (a single mean signal from high-variance CSF voxels; Eippert et
-al., 2017; Kaptan et al., 2023; Dabbagh et al., 2024), and this is a documented
-departure. The two approaches have never been compared directly in the cord.
+Cosine drift
+: `cosine_NN`: a discrete cosine basis up to 0.01 Hz (a 100 s period), the
+high-pass cut-off used in cord fMRI (Eippert et al., 2017b; Kaptan et al., 2023).
+The series itself is not filtered.
 
-Two independent floors guard each slice's component analysis: one on the number of
-mask voxels, and one on the number of those voxels that actually carry signal. The
-second is necessary because the CSF mask is warped in from anatomical space and is
-not clipped to the acquired slab, so it can claim voxels in an edge slice the
-scanner never acquired. A component analysis there is meaningless rather than
-merely noisy: for an all-zero matrix every singular value is zero and the singular
-vectors are arbitrary, so the underlying library returns an arbitrary basis that is
-then normalized into single-frame spikes. Slices failing either floor are skipped
-and recorded in `qc.json` with the reason.
+SpinalCompCor
+: Components from the tissue around the cord (Hemmerling et al., 2026). Off by
+default.
 
-RETROICOR. Cardiac and respiratory phase regressors built with FSL PNM (`popp`
-then `pnm_evs`), auto-disabled when physiology recordings are absent. With cardiac
-and respiratory orders of 4 and second-order interactions, this is 16 cardiac and
-respiratory regressors plus 16 interaction regressors, 32 per slice, aggregated to
-one column each by averaging across cord-bearing slices. This is the cord standard
-established by Brooks et al. (2008), who adapted RETROICOR (Glover et al., 2000) to
-the cord as slice-wise PNM, and used at fourth order by Eippert et al. (2017) and
-Kaptan et al. (2023). Slice-wise phasing is essential because cord slices are
-acquired at different times and cord physiology varies along the axis. Optional
-heart-rate and respiration-volume-per-time regressors are added.
+The JSON sidecar lists every column, the family of each and the number of columns
+per family, whether physiological recordings were used, and the policy hash.
 
-Cosine drift basis. A discrete-cosine high-pass basis with a 0.01 Hz (100 s)
-cutoff, the cord standard (Eippert et al., 2017; Kaptan et al., 2023, both
-high-pass at 100 s). Emitting the basis as regressors rather than filtering the
-data keeps all nuisance removal in one simultaneous GLM, which avoids the
-order-of-operations artifact that filtering before censoring can introduce (Carp,
-2013); this follows the fMRIPrep convention and departs from the cord papers'
-explicit-filter practice.
+## Parameters
 
-A fifth family, SpinalCompCor (Hemmerling et al., 2025), which takes principal
-components of a dilated noise region outside the cord and CSF, is available but
-**off by default** in v1, pending validation.
+The defaults are in `policy/S8_confounds.yaml`
+([settings reference](../reference/settings.md#policys8_confoundsyaml)).
 
-## Quality control
+`motion.fd_outlier_threshold_mm`
+: Adds framewise displacement to the outlier rule. Default `null` (off).
 
-The reported check is the design-matrix condition number, which flags regressors
-so correlated that the GLM becomes numerically unstable. Because the per-slice CSF
-regressors are applied slice-locally downstream, S8 scores each slice's real
-design (the global regressors plus that slice's own columns) and reports the worst
-slice. A run warns when the worst-slice condition number exceeds 1000 and the
-per-slice check is otherwise informational. A condition-number check on the
-confound matrix is prudent GLM hygiene rather than a named cord-community metric,
-and the thresholds are SpinePrep's own. The outlier fraction (the share of frames
-flagged by the intensity metrics) is reported and soft-warns above 0.20, but never
-fails a run: whether to drop a high-motion run is the analyst's call at GLM time.
+`motion.dvars_outlier_iqr_k`, `motion.refrms_outlier_iqr_k`
+: Fence multipliers. Default `1.5`.
 
-Alongside the condition number, S8 reports the numerical rank of the design, the
-rank deficit (how many columns are redundant), and the regressor-to-frame ratio.
-The rank deficit is the more actionable number: a condition number says a design is
-ill-posed without saying why, while the deficit counts the redundant columns
-directly. Zero-variance regressors are dropped before the table is written and the
-count is recorded, matching the rule AFNI's `3dTproject` applies.
+`csf_slicewise.n_components`, `csf_slicewise.mask_source`
+: Defaults `5` and `S2_canal_minus_cord`.
 
-Rank matters here for degrees of freedom rather than for the fit. Regressing out
-confounds uses only the residuals, and residuals are unique and correct even when
-the design is rank-deficient, since only the individual coefficients become
-unidentifiable (Poline et al.; Mumford et al., 2015). What a rank deficiency does
-break is the usual practice of counting each column as one lost degree of freedom,
-which holds only for linearly independent columns. Reporting the rank lets an
-analyst use `n - rank(X)` instead of the column count.
+`retroicor.cardiac_order`, `respiratory_order`, `interaction_order`, `aggregation`
+: Defaults `4`, `4`, `2`, `slice_mean`; `slicewise` keeps one column per slice.
+
+`retroicor.hr_rvt_enabled`
+: Heart rate and RVT columns. Default `true`.
+
+`cosine.enabled`, `cosine.cutoff_hz`
+: Defaults `true` and `0.01`.
+
+`spinalcompcor.enabled`
+: Default `false`.
+
+The `cospi` preset does not change S8.
 
 ## Inputs and outputs
 
-```
-derivatives/spineprep/sub-<id>/[ses-<id>/]func/
-├── sub-<id>_..._desc-confounds_timeseries.tsv   # all regressor columns
-└── sub-<id>_..._desc-confounds_timeseries.json  # column descriptions
-```
+S8 reads the S5 series, the S6 inverse warp, the S2 canal and cord segmentations,
+the S7 CSF mask, the S4 slice-wise translations, the S3 frame metrics and the BIDS
+physiological recordings. It writes, under
+`derivatives/spineprep/<dataset>/sub-<id>/[ses-<id>/]func/`,
+`<run>_desc-confounds_timeseries.tsv` and its JSON sidecar. The QC record is
+`logs/S8_confounds_and_physio_regressors/<dataset>/qc.json`.
+
+## Quality control
+
+The metric is the condition number of the design each slice would use: the global
+columns plus that slice's CSF columns, with the worst slice reported. A run passes
+at 1000 or below, warns up to 10 000 and fails above, or when the design is exactly
+singular; these bands are a heuristic, not a cord calibration. The numerical rank
+of the design is also reported. A run warns when more than 20 % of volumes are
+flagged as outliers, with a stronger message above 40 %; it never fails on that.
+
+Five figures under `derivatives/spineprep/<dataset>/sub-<id>/[ses-<id>/]figures/`
+show the table: `desc-S8_carpet_plot` (cord voxel intensities over time),
+`desc-S8_confound_columns` (column counts per family), `desc-S8_correlation_heatmap`
+(correlations between columns), `desc-S8_fd_dvars_outliers` (FD, DVARS and refRMS
+with the flagged volumes) and `desc-S8_pnm_peaks` (the detected cardiac and
+respiratory peaks).
 
 ## Limitations
 
-The confound matrix is emitted for the analyst to regress, following the fMRIPrep
-contract; SpinePrep does not choose the GLM. The CSF component count and the
-condition-number thresholds are SpinePrep choices, not cord-community standards.
+The table is wide. Used all at once, its columns can approach or exceed the number
+of volumes; it is built for a slice-wise model in which each slice uses the global
+columns and its own CSF columns (see the [reference analysis](reference_analysis.md)).
+Averaging the RETROICOR regressors over slices removes their slice-specific timing;
+the `slicewise` aggregation keeps it. Peak detection on the physiological
+recordings is not checked automatically; the peaks figure is the check.
 
-The table is built for a slice-wise GLM, and this is load-bearing rather than
-advisory. Each slice should be cleaned with the global regressors plus its own
-per-slice CSF and physiology columns, which on the reference cohort uses a
-comfortable fraction of the available degrees of freedom. Regressing every column
-at once instead is much wider: across the nine-dataset cohort a flat design carries
-a median of 139 regressors against 227 frames, 86 percent of runs spend more than
-half their degrees of freedom, and 9 percent have more regressors than frames and
-are therefore rank-deficient before any defect. The shipped reference analysis
-demonstrates the slice-wise usage for this reason.
-
-The CSF components describe whatever dominates the variance in their slice, which
-on a slice with a severe transient can be that artifact rather than physiology.
-Projecting the motion and spike regressors out of the CSF time-series before the
-component analysis would address this, and has precedent in CONN, but it changes
-the components on every run and is not done in this version.
+In 26.1.0 the heart-rate and RVT columns were silently missing; this is fixed in
+later versions.
 
 ## References
 
-- Barry, R. L., et al. (2014). Resting-state functional connectivity in the human
-  spinal cord. eLife 3, e02812.
-- Behzadi, Y., et al. (2007). A component based noise correction method (CompCor)
-  for BOLD and perfusion based fMRI. NeuroImage 37(1), 90–101.
-- Brooks, J. C. W., et al. (2008). Physiological noise modelling for spinal
-  functional MRI studies. NeuroImage 39(2), 680–692.
-- Carp, J. (2013). Optimizing the order of operations for movement scrubbing.
-  NeuroImage 76, 436–438.
-- Dabbagh, A., et al. (2024). Reliability of task-based spinal cord fMRI. Imaging
-  Neuroscience 2, 1–23.
-- Mumford, J. A., Poline, J.-B., & Poldrack, R. A. (2015). Orthogonalization of
-  regressors in fMRI models. PLoS ONE 10(4), e0126255.
-- Eippert, F., et al. (2017). Denoising spinal cord fMRI data. NeuroImage.
-- Glover, G. H., et al. (2000). Image-based method for retrospective correction of
-  physiological motion effects in fMRI: RETROICOR. Magnetic Resonance in Medicine
-  44(1), 162–167.
-- Hemmerling, K. J., et al. (2025). Data-driven denoising in spinal cord fMRI
-  (SpinalCompCor). bioRxiv.
-- Kaptan, M., et al. (2023). Reliability of resting-state functional connectivity
-  in the human spinal cord. NeuroImage 275, 120152.
-
-Running S8: see the [CLI reference](../reference/cli.md).
+- Barry RL, Smith SA, Dula AN, Gore JC (2014). Resting state functional
+  connectivity in the human spinal cord. eLife. doi:10.7554/eLife.02812
+- Behzadi Y, Restom K, Liau J, Liu TT (2007). A component based noise correction
+  method (CompCor) for BOLD and perfusion based fMRI. NeuroImage.
+  doi:10.1016/j.neuroimage.2007.04.042
+- Brooks JCW, Beckmann CF, Miller KL, et al. (2008). Physiological noise modelling
+  for spinal functional magnetic resonance imaging studies. NeuroImage.
+  doi:10.1016/j.neuroimage.2007.09.018
+- Dabbagh A, Horn U, Kaptan M, et al. (2024). Reliability of task-based fMRI in
+  the dorsal horn of the human spinal cord. Imaging Neuroscience.
+  doi:10.1162/imag_a_00273
+- Eippert F, Kong Y, Winkler AM, et al. (2017b). Investigating resting-state
+  functional connectivity in the cervical spinal cord at 3T. NeuroImage.
+  doi:10.1016/j.neuroimage.2016.12.072
+- Glover GH, Li T-Q, Ress D (2000). Image-based method for retrospective correction
+  of physiological motion effects in fMRI: RETROICOR. Magnetic Resonance in
+  Medicine. doi:10.1002/1522-2594(200007)44:1<162::AID-MRM23>3.0.CO;2-E
+- Hemmerling KJ, Vigotsky AD, Glanville C, et al. (2026). Data-driven denoising in
+  spinal cord fMRI with principal component analysis. Imaging Neuroscience.
+  doi:10.1162/imag.a.1143
+- Kaptan M, Horn U, Vannesjo SJ, et al. (2023). Reliability of resting-state
+  functional connectivity in the human spinal cord: Assessing the impact of
+  distinct noise sources. NeuroImage. doi:10.1016/j.neuroimage.2023.120152
 
 ---
-*Parameters reflect `policy/S8_confounds.yaml`, shipped with SpinePrep; verified
-against the implementation and primary sources on 2026-07-18. Audit:
-`.claude/specs/s8-algorithm-audit.md`.*
+*Checked against `src/spineprep/steps/s8/`, `policy/S8_confounds.yaml` and a
+26.1.0 output tree on 2026-10-27.*

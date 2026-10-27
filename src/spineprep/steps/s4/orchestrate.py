@@ -18,6 +18,8 @@ import nibabel as nib
 import yaml
 
 from spineprep.lib.policy import read_policy_yaml
+from spineprep.lib.qc_record import write_merged
+from spineprep.lib.run import only_subjects
 
 from spineprep.lib import moco
 
@@ -102,7 +104,9 @@ def run_S4(
             s3_qc = json.loads(s3_qc_path.read_text(encoding="utf-8"))
             allowed_run_ids = {
                 r["run_id"]
-                for r in s3_qc.get("runs", [])
+                # The record holds every invocation's runs; process only this
+                # invocation's subjects (SPINEPREP_ONLY_SUBJECTS).
+                for r in only_subjects(s3_qc.get("runs", []), logger)
                 # Only process runs that survived S3 (PASS or WARN). FAIL
                 # means S3 dropped them (e.g. via the S3.1 drift gate).
                 if r.get("run_id") and r.get("status") != "FAIL"
@@ -159,12 +163,13 @@ def run_S4(
             except Exception as e:
                 import traceback
                 logger.error(f"S4 failed for {run_dir.name}: {e}\n{traceback.format_exc()}")
-                results.append({"status": "FAIL", "reason": str(e), "failure_reasons": [str(e)]})
+                results.append({"status": "FAIL", "run_id": run_dir.name,
+                                "dataset_key": dataset_key,
+                                "reason": str(e), "failure_reasons": [str(e)]})
 
-    # Save aggregated QC
-    qc_dir = out_path / "logs" / "S4_func_motion_correction" / dataset_key
-    qc_dir.mkdir(parents=True, exist_ok=True)
-    qc_path = qc_dir / "qc.json"
+    # Save aggregated QC, merged into the record other invocations wrote
+    # (keyed by run). The returned verdict is this invocation's runs.
+    qc_path = out_path / "logs" / "S4_func_motion_correction" / dataset_key / "qc.json"
 
     # Aggregate top-level status from per-run results so consumers
     # (mark_done, dashboard step cards, downstream chain) don't see
@@ -174,16 +179,17 @@ def run_S4(
     #   FAIL  no PASS, or no runs at all
     top_status, top_msg = _aggregate_top_status(results)
 
-    aggregated_qc = {
-        "dataset_key": dataset_key,
-        "step_code": "S4_func_motion_correction",
-        "status": top_status,
-        "failure_message": top_msg,
-        "runs": results,
-    }
+    def _record(merged: list) -> dict:
+        status, msg = _aggregate_top_status(merged)
+        return {
+            "dataset_key": dataset_key,
+            "step_code": "S4_func_motion_correction",
+            "status": status,
+            "failure_message": msg,
+            "runs": merged,
+        }
 
-    with open(qc_path, "w") as f:
-        json.dump(aggregated_qc, f, indent=2)
+    write_merged(qc_path, results, _record, dumps=lambda rec: json.dumps(rec, indent=2))
 
     # Return value mirrors the top-level status so the orchestrator's caller
     # sees the same verdict that landed in qc.json.

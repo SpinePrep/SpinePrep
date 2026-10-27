@@ -375,6 +375,10 @@ def _csf_acompcor_slicewise(
 # ---------------------------------------------------------------------------
 
 
+# Runs shorter than this drop the RETROICOR interaction terms (too few degrees of
+# freedom). The methods text (spineprep.methods_text) reads the same constant.
+RETROICOR_MIN_VOLUMES_FOR_INTERACTIONS = 200
+
 _CARDIAC_ALIASES = {"cardiac", "pulse", "puls", "ecg", "ppg", "pulseox"}
 _RESPIRATORY_ALIASES = {"respiratory", "resp", "breath", "breathing"}
 
@@ -466,7 +470,7 @@ def _load_bids_physio(
     out: dict[str, Any] = {}
     for tsv_gz, js in physio_pairs:
         try:
-            meta = json.loads(js.read_text())
+            meta = js if isinstance(js, dict) else json.loads(js.read_text())
             cols = meta["Columns"]
             fs = float(meta["SamplingFrequency"])
             start = float(meta.get("StartTime", 0.0))
@@ -701,9 +705,7 @@ def _run_pnm(
         _rebuild_double_counted_pulse(card_file, physio_pnm_path, sampling_rate_hz, cmd_popp, pnm_dir)
     except Exception as exc:  # never let the check break the step; popp's own peaks stay in use
         (pnm_dir / "cardiac_rebuilt_error.txt").write_text(str(exc))
-    # HR + RVT outputs (popp writes <prefix>.hr and <prefix>.rvt when flags passed)
-    hr_file = popp_out.with_suffix(".hr")
-    rvt_file = popp_out.with_suffix(".rvt")
+    hr_file, rvt_file = _popp_slow_files(popp_out)
     # pnm_evs: generate the slicewise EVs as voxelwise NIfTI files
     evs_prefix = pnm_dir / "ev"
     # Defensive: clear any stale EV artifacts before regenerating. The reg chain
@@ -755,12 +757,25 @@ def _run_pnm(
     }
 
 
+def _popp_slow_files(popp_out: Path) -> tuple[Path, Path]:
+    """Heart-rate and RVT files written by popp --heartrate --rvt for output prefix
+    `popp_out`. FSL 6 writes <prefix>_hr.txt and <prefix>_rvt.txt; <prefix>.hr/.rvt
+    is accepted too. Up to 26.1.0 only the second form was looked for, so the two
+    columns were silently missing from every run."""
+    def pick(tag: str) -> Path:
+        dotted = popp_out.with_suffix(f".{tag}")
+        return dotted if dotted.exists() else popp_out.parent / f"{popp_out.name}_{tag}.txt"
+    return pick("hr"), pick("rvt")
+
+
 def _read_popp_slow_regressor(
     txt_path: Path, sampling_rate_hz: float, tr_s: float, n_volumes: int,
 ) -> Optional[np.ndarray]:
-    """Read FSL popp .hr or .rvt file (text, per-sample) and downsample to
-    one value per BOLD volume (TR rate). Output is float32 length n_volumes.
-    Aligns sample 0 to TR-bin 0; partial bins at the end are zero-padded.
+    """Read FSL popp heart-rate or RVT output and resample to one value per BOLD
+    volume. Output is float32 length n_volumes; time 0 = first volume.
+    Two columns (time in s, value; what popp writes, one row per beat or breath):
+    linear interpolation at each volume's mid-time, edges held.
+    One column (per physio sample): mean within each TR bin, partial bins zero-padded.
     """
     if not txt_path.exists():
         return None
@@ -768,9 +783,13 @@ def _read_popp_slow_regressor(
         arr = np.loadtxt(txt_path)
     except Exception:
         return None
-    if arr.ndim > 1:
-        # If two columns (time, value), pick value
-        arr = arr[:, -1]
+    if arr.ndim > 1 and arr.shape[1] >= 2:
+        t, val = arr[:, 0], arr[:, -1]
+        order = np.argsort(t)
+        if t.size == 0:
+            return None
+        mid = (np.arange(n_volumes) + 0.5) * tr_s
+        return np.interp(mid, t[order], val[order]).astype(np.float32)
     samples_per_vol = max(1, int(round(tr_s * sampling_rate_hz)))
     out = np.zeros(n_volumes, dtype=np.float32)
     for v in range(n_volumes):
@@ -1531,7 +1550,7 @@ def run_S8_confounds_and_physio_regressors(
     # Heuristic: target retroicor + outliers + csf + motion + cosine
     # ≤ 0.7 × n_volumes. When short, drop interactions first.
     rp_eff = dict(rp)
-    if n_volumes < 200:
+    if n_volumes < RETROICOR_MIN_VOLUMES_FOR_INTERACTIONS:
         rp_eff["interaction_order"] = 0
         rp_eff["_short_run_adaptation"] = True
     if (rp.get("enabled", True) and physio_pairs and slicetiming_ok):

@@ -3,112 +3,111 @@ search:
   boost: 2
 ---
 
-# S9: Primary functional derivatives
+# S9: Functional derivatives
 
-S9 finalizes the per-run functional outputs: the preprocessed BOLD in native
-space, temporal-SNR maps, and a per-vertebral-level tSNR table, packaged so an
-analyst can run a general linear model directly.
+S9 writes the preprocessed BOLD series in native functional space, its temporal
+SNR maps and a per-level tSNR table.
 
 ## What it does
 
-S9 writes the motion- and distortion-corrected functional series as the primary
-derivative, `desc-preproc_bold`, in native functional space. It does not high-pass
-filter the series (the cosine basis from S8 provides that), does not regress out
-confounds (that is the analyst's model, using the S8 table), and does not smooth
-by default. It computes temporal-SNR maps and a per-vertebral-level tSNR table,
-and it warps small 3D quality-control references into the PAM50 template for the
-group dashboard.
+The primary derivative, `desc-preproc_bold`, is the S5 series (motion-corrected,
+and distortion-corrected when S5 applied a correction) in native functional space.
+It is not high-pass filtered, has no confounds regressed out and is not smoothed;
+the S8 table provides the drift and nuisance regressors for the analyst's model.
+Its sidecar records the repetition time and the number of volumes removed in S3.
 
-The design is deliberately analysis-agnostic, matching fMRIPrep, which states it
-"does not perform any denoising (e.g., spatial smoothing) itself" so as to remain
-neutral to any downstream analysis.
+Smoothing is optional and off by default. When enabled, S9 also writes
+`desc-smoothed_bold`, smoothed along the cord with `sct_smooth_spinalcord`
+(De Leener et al., 2017) using Gaussian kernels of σ = 1, 1, 5 mm (right-left,
+anterior-posterior, superior-inferior; FWHM about 2.4 × 2.4 × 11.8 mm). It is off
+because the dorsal and ventral horns are a few millimetres apart: Kaptan et al.
+(2023) found that "even modest smoothing kernels such as 2 mm should only be
+employed with great caution in the spinal cord". Other cord pipelines do smooth,
+for example 3 mm in-plane for the CoSpine data (Wei et al., 2025), so the choice is
+left to the analyst. The `cospi` preset turns smoothing on.
 
-## Smoothing is optional and off by default
+The 4D series is not resampled into PAM50 by default. Template regions are
+available in native space from S7, and an analyst's first-level maps can be moved
+to PAM50 with the S7 warps. The temporal mean and the tSNR map are warped to PAM50
+as 3D images for the group reports.
 
-Cord-aware smoothing along the straightened cord axis (`sct_smooth_spinalcord`) is
-available but off by default. When enabled, it emits an additional
-`desc-smoothed_bold` series with a σ = 1, 1, 5 mm kernel (right-left,
-anterior-posterior, superior-inferior; FWHM ≈ 2.35 × 2.35 × 11.8 mm): light
-in-plane smoothing preserves the cord cross-section while heavier
-superior-inferior smoothing exploits the cord's columnar organization.
+## Parameters
 
-Smoothing is off by default because it is an analysis choice, not neutral
-preprocessing, and an unusually consequential one in the cord. fMRIPrep does not
-smooth. The Eippert lab does not smooth the cord in its primary pipeline and warns
-that even a 2 mm kernel "should only be employed with great caution in the spinal
-cord," because the dorsal and ventral horns lie millimetres apart, so smoothing
-mixes exactly the signals an analyst wants to separate (Kaptan et al., 2023). The
-field is split (CoSpine, Wei et al. 2025, smooths at 3 mm), which is why S9
-exposes it as a knob rather than baking it in.
+The defaults are in `policy/S9_primary_functional_derivatives.yaml`
+([settings reference](../reference/settings.md#policys9_primary_functional_derivativesyaml)).
 
 `smoothing.enabled`
-: Emit an additional cord-aware smoothed series. Default `false`.
+: Write `desc-smoothed_bold`. Default `false`.
 
 `smoothing.sigma_mm`
-: Kernel standard deviations in mm (R-L, A-P, S-I) when enabled. Default
-`[1.0, 1.0, 5.0]`.
-
-## Template space
-
-S9 does not resample the 4D BOLD into PAM50 by default. The cord field analyzes in
-native space and warps the atlas back to native (Kaptan et al., 2023); a
-template-resampled 4D cord series is an extra interpolation over
-interpolation-fragile data that no one is meant to analyze, and it costs several
-gigabytes per run. The useful template deliverables are the bidirectional warps
-(from S7) and the PAM50 atlas already resampled into native space (from S7), which
-let an analyst push their own first-level results to PAM50 for group inference.
-Small 3D PAM50 references (temporal mean, tSNR) are still emitted for the group QC
-dashboard.
+: Kernel σ in mm (R-L, A-P, S-I). Default `[1.0, 1.0, 5.0]`. The BIDS-App option
+`--smoothing-sigma-mm` overrides it.
 
 `pam50_4d_output.enabled`
-: Emit a convenience 4D BOLD resampled into PAM50 (not for primary analysis).
+: Also write the 4D series resampled into PAM50, cropped to the cord field of view.
 Default `false`.
+
+`per_level_tsnr.enabled`
+: Write the per-level tSNR table. Default `true`.
+
+`qc_thresholds.pass_median_in_cord_tsnr`, `warn_median_in_cord_tsnr`
+: Bands of the tSNR floor (below). Defaults `5.0` and `3.0`.
 
 ## Inputs and outputs
 
-```
-derivatives/spineprep/sub-<id>/[ses-<id>/]func/
-├── sub-<id>_..._desc-preproc_bold.nii.gz         # primary series, native, unsmoothed
-├── sub-<id>_..._desc-smoothed_bold.nii.gz        # only when smoothing is enabled
-├── sub-<id>_..._desc-preproc_funcref.nii.gz      # temporal mean
-├── sub-<id>_..._desc-tsnr_native.nii.gz          # tSNR map
-├── sub-<id>_..._space-PAM50_desc-tsnr.nii.gz     # 3D tSNR in PAM50 (group QC)
-└── sub-<id>_..._desc-tsnr_per_level.tsv          # per-vertebral-level tSNR
-```
+S9 reads the S5 series, the S5 EPI cord segmentation, the S7 BOLD-to-PAM50 warp
+and native-space spinal-level atlas, and the BIDS `_bold.json` sidecar, for runs
+that passed or warned in S8. It writes, under
+`derivatives/spineprep/<dataset>/sub-<id>/[ses-<id>/]func/`:
+
+- `<run>_desc-preproc_bold.nii.gz` and `.json`: the primary series;
+- `<run>_desc-preproc_funcref.nii.gz`: its temporal mean;
+- `<run>_desc-tsnr_native.nii.gz`: the tSNR map;
+- `<run>_desc-tsnr_per_level.tsv`: mean, standard deviation and voxel count of
+  tSNR within the cord for each PAM50 spinal level (`level` is the atlas label);
+- `<run>_space-PAM50_desc-tsnr.nii.gz` and
+  `<run>_space-PAM50_desc-preproc_funcref.nii.gz`: 3D images in PAM50;
+- `<run>_desc-smoothed_bold.nii.gz` and `.json`: only when smoothing is enabled.
+
+When smoothing is enabled, the tSNR map, the per-level table and the QC metric
+describe the smoothed series. The QC record is
+`logs/S9_primary_functional_derivatives/<dataset>/qc.json`.
 
 ## Quality control
 
-The primary, always-on gate is the median in-cord temporal SNR, the signal-quality
-floor that applies whether or not smoothing ran. When smoothing is enabled, two
-further gates apply: the tSNR ratio before versus after smoothing (smoothing
-should raise cord tSNR, not lower it) and the cord-mask Dice before versus after
-(smoothing must not distort the cord segmentation), with a residual-FWHM check that
-the achieved smoothness matches the requested kernel. With smoothing off, those
-three do not apply, since there is no smoothing to assess.
+The metric is the median tSNR within the EPI cord segmentation. A run passes at 5
+or above, warns between 3 and 5 and fails below 3; these floors are SpinePrep's
+operating points. When smoothing is enabled, two further gates apply: the ratio of
+cord tSNR after to before smoothing (warns below 1.5, fails below 1.0) and the
+Dice overlap of the cord mask before and after smoothing (warns below 0.95, fails
+below 0.85). The residual smoothness (FWHM per axis) is reported but not gated,
+because an autocorrelation estimate on a region as small as the cord falls short
+of the applied kernel.
 
-The reviewer inspects the tSNR map and the per-vertebral-level tSNR reportlet.
+Figures under `derivatives/spineprep/<dataset>/sub-<id>/[ses-<id>/]figures/` show
+the result: `desc-S9_tsnr_map_axial`, `desc-S9_tsnr_per_level` and, when smoothing
+is enabled, `desc-S9_smoothness_summary`.
 
 ## Limitations
 
-The per-vertebral-level tSNR depends on S7's spinal-level atlas in native space; a
-level with too few cord voxels is reported as empty rather than estimated.
-Temporal SNR is a coarse signal-quality summary and does not by itself certify the
-data for a given analysis.
+Temporal SNR summarises signal stability, not suitability for a given analysis. A
+spinal level with no cord voxels in the field of view has no row in the per-level
+table. The levels are spinal (segmental) levels of the PAM50 atlas, not
+vertebral levels.
 
 ## References
 
-- De Leener, B., et al. (2017). SCT: Spinal Cord Toolbox. NeuroImage 145, 24–43.
-- De Leener, B., et al. (2018). PAM50: unbiased multimodal template. NeuroImage
-  165, 170–179.
-- Esteban, O., et al. (2019). fMRIPrep: a robust preprocessing pipeline for
-  functional MRI. Nature Methods 16, 111–116.
-- Kaptan, M., et al. (2023). Reliability of resting-state functional connectivity
-  in the human spinal cord. NeuroImage 275, 120152.
-- Wei, Z., et al. (2025). CoSpine: a simultaneous brain and spinal cord fMRI
-  dataset. Scientific Data.
-
-Running S9: see the [CLI reference](../reference/cli.md).
+- De Leener B, Lévy S, Dupont SM, et al. (2017). SCT: Spinal Cord Toolbox, an
+  open-source software for processing spinal cord MRI data. NeuroImage.
+  doi:10.1016/j.neuroimage.2016.10.009
+- Kaptan M, Horn U, Vannesjo SJ, et al. (2023). Reliability of resting-state
+  functional connectivity in the human spinal cord: Assessing the impact of
+  distinct noise sources. NeuroImage. doi:10.1016/j.neuroimage.2023.120152
+- Wei Z, Lin X, Zhang L, et al. (2025). CoSpine open access simultaneous
+  cortico-spinal fMRI database of thermal pain and motor tasks. Scientific Data.
+  doi:10.1038/s41597-025-05982-x
 
 ---
-*Parameters reflect `policy/S9_primary_functional_derivatives.yaml`, shipped with
-SpinePrep; verified against the implementation on 2026-07-18.*
+*Checked against `src/spineprep/steps/s9/`,
+`policy/S9_primary_functional_derivatives.yaml` and a 26.1.0 output tree on
+2026-10-27.*

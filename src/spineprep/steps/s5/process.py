@@ -891,6 +891,12 @@ def _compute_cospine_metrics(
     return out
 
 
+def mode_after_topup_failure(fallback_mode: str) -> str:
+    """The mode for a run whose topup failed: the same as for a run without a reversed-PE
+    pair, so SyN runs only when `fallback_mode: syn` asks for it."""
+    return fallback_mode if fallback_mode in ("syn", "none") else "none"
+
+
 def _classify_run_status(metrics: dict, mode: str, thresholds: dict) -> tuple[str, list[str]]:
     """PASS / WARN / FAIL on the CoSpine-style geometric metrics.
 
@@ -1126,7 +1132,7 @@ def run_S5_func_distortion_correction(
     # Mode selection (orchestrator already passes filtered fmap_runs)
     from .mode import select_mode
     dc_cfg = policy.get("distortion_correction", {}) or {}
-    fallback_mode = dc_cfg.get("fallback_mode", "syn")
+    fallback_mode = dc_cfg.get("fallback_mode", "none")
     mode, eligible_fmaps = select_mode(bold_run, fmap_runs, fallback_mode=fallback_mode)
     prefer = dc_cfg.get("prefer_mode", "auto")
     if prefer in ("topup", "syn", "none"):
@@ -1139,6 +1145,7 @@ def run_S5_func_distortion_correction(
     selected_mode = mode
 
     # Dispatch
+    topup_failure = None
     if mode == "topup":
         modeinfo = _run_topup(
             bold_path=bold_path,
@@ -1150,15 +1157,14 @@ def run_S5_func_distortion_correction(
             policy=policy,
         )
         # Topup may legitimately fail when BOLD PE doesn't match fmap
-        # axis (audit-v2 Finding 5). Fall through to SyN rather than
-        # leaving the run un-corrected. Preserve the original topup
-        # error message in the dispatch trail so downstream debugging
-        # isn't blind.
+        # axis (audit-v2 Finding 5). The run then gets what a run without a
+        # pair gets: `fallback_mode` (none by default; SyN is opt-in). The
+        # topup error is kept in the run record.
         if modeinfo.get("status") != "OK":
-            print(f"[S5 dispatcher] topup FAILED on {run_id}, falling to SyN: "
-                  f"{modeinfo.get('failure_message', '<no message>')}",
-                  flush=True)
-            mode = "syn"
+            topup_failure = modeinfo.get("failure_message", "<no message>")
+            mode = mode_after_topup_failure(fallback_mode)
+            print(f"[S5 dispatcher] topup FAILED on {run_id}, using {mode}: "
+                  f"{topup_failure}", flush=True)
 
     if mode == "none":
         # Passthrough: MEASURE distortion, correct nothing.
@@ -1179,6 +1185,8 @@ def run_S5_func_distortion_correction(
             "mode": "none",
             "note": "passthrough: distortion measured, not corrected",
         }
+        if selected_mode == "topup":
+            modeinfo["note"] += f"; topup failed: {topup_failure}"
 
     if mode == "syn":
         if cord_mask_path is None or anat_path is None:

@@ -20,6 +20,8 @@ Gates novelty claim N1 (`.claude/specs/v1-claims-ledger.md`).
 from __future__ import annotations
 
 import argparse
+import fcntl
+import os
 import re
 from pathlib import Path
 from typing import Optional
@@ -218,9 +220,14 @@ def _step_run_outcome(output_dir: Path, step: str) -> Optional[tuple[int, int]]:
     aggregate qc.json is found (the step crashed rather than judged runs). Used for
     per-subject failure isolation: a step that ran and judged runs should not halt
     the chain just because some runs failed QC — the survivors flow downstream.
+    The record also holds runs of other invocations into the same output folder;
+    only this invocation's subjects (SPINEPREP_ONLY_SUBJECTS) are counted, plus
+    S1's dataset-level entry (subject "all").
     """
     import glob
     import json
+
+    from spineprep.lib.run import only_subjects
 
     logs = output_dir / "logs"
     candidates = [logs / f"{step}_qc.json"]
@@ -234,6 +241,8 @@ def _step_run_outcome(output_dir: Path, step: str) -> Optional[tuple[int, int]]:
         runs = data.get("runs")
         if not isinstance(runs, list):
             continue
+        runs = ([r for r in runs if r.get("subject") == "all"]
+                + only_subjects([r for r in runs if r.get("subject") != "all"]))
         survived = sum(1 for r in runs if r.get("status") in ("PASS", "WARN"))
         failed = sum(1 for r in runs if r.get("status") == "FAIL")
         return survived, failed
@@ -305,6 +314,20 @@ def run_bids_app(
             print("[bids-app] input validation passed.")
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    if not os.access(output_dir, os.W_OK):
+        print(f"ERROR: cannot write to the output folder {output_dir}. If Docker created it, it "
+              "belongs to root: create it yourself before the run (mkdir), or fix its owner.")
+        return 2
+    # One invocation per output folder at a time: two would rebuild .bids_view/ and the S1
+    # inventory under each other. The lock is released when the process ends.
+    run_lock = open(output_dir / ".spineprep.lock", "a")
+    try:
+        fcntl.flock(run_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"ERROR: another SpinePrep run is using {output_dir}. Wait for it to finish, or "
+              "give this run its own output folder.")
+        run_lock.close()
+        return 2
     dataset_key = _dataset_key_for(bids_dir)
 
     if participant_label and analysis_level == "participant":
@@ -346,11 +369,19 @@ def run_bids_app(
         print(f"[bids-app] filtered to {n} participant(s): {participant_label}")
         bids_dir = view
 
+    # Steps read their input runs from upstream QC records, which hold every
+    # invocation's runs; restrict this invocation to its own subjects. An
+    # explicit SPINEPREP_ONLY_SUBJECTS is left as the caller set it.
+    from spineprep.lib.run import scope_to_subjects
+    _restore_scope = scope_to_subjects(
+        participant_label if analysis_level == "participant" else None)
+
     # Machine-readable run manifest (written at every exit) for pipeline integration.
     manifest: dict = {"analysis_level": analysis_level, "dataset_key": dataset_key,
                       "steps": [], "status": "running", "exit_code": None}
 
     def _finish(status: str, code: int) -> int:
+        _restore_scope()
         manifest["status"] = status
         manifest["exit_code"] = code
         try:

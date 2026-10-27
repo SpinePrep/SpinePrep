@@ -1,145 +1,64 @@
 # Contribute
 
-Guidelines for contributing to SpinePrep development.
+Bug reports, fixes and new settings are welcome through the
+[issue tracker](https://github.com/SpinePrep/SpinePrep/issues) and pull requests.
 
-## Getting Started
+## Report a problem
 
-### Development Setup
+Open an issue with the command you ran, the SpinePrep version (`spineprep --version`), the
+container runtime, the failing step's `logs/<step>/<dataset>/qc.json`, and the step's figure if it
+shows the problem. The QC report names the step and the reason for every run that did not pass.
 
+## Development setup
+
+<!-- doc-command -->
 ```bash
-# Clone the repository
 git clone https://github.com/SpinePrep/SpinePrep.git
 cd SpinePrep
-
-# Install in development mode
 pip install poetry
-poetry install
-
-# Install pre-commit hooks
-poetry run pre-commit install
+poetry install --with dev
+poetry run pytest -q
 ```
 
-### Run Tests
+Running the pipeline also needs SCT and FSL (and MRtrix3 for denoising), which the container
+provides.
+`spineprep run S0_SETUP --project-root .` checks a development machine for them; see
+[S0](methods/S0_setup.md).
 
+Besides the BIDS-App, `spineprep run <STEP>` and `spineprep check <STEP>` run or check a single
+step; their options are in the [command-line reference](reference/cli.md).
+
+## Documentation
+
+<!-- doc-command -->
 ```bash
-# Run all tests
-poetry run pytest
-
-# Run specific test file
-poetry run pytest tests/test_S1_input_verify.py
-
-# Run with coverage
-poetry run pytest --cov=spineprep
+poetry install --with docs
+poetry run mkdocs serve
 ```
 
----
+The command-line, settings and QC-record reference pages are generated from the code with
+`PYTHONPATH=src python scripts/gen_reference.py`, and a test fails when they are out of date.
+Edit the code, then regenerate; do not edit those pages by hand. The release version on every page
+comes from `pyproject.toml`, filled in by `docs/overrides/hooks.py`.
 
-## Development Workflow
+## How a step is built
 
-### Branch Naming
+Each step has an entry module `src/spineprep/S<n>_<name>.py` and its code under
+`src/spineprep/steps/s<n>/`, its settings in
+`policy/<step>.yaml` (each value with the paper it comes from), and a QC record schema in
+`schemas/`. A step measures itself with one metric that does not depend on later steps, and draws
+one figure that shows what failed and why. The participant chain is the list `PARTICIPANT_STEPS`
+in `src/spineprep/bids_app.py`. A change to a step keeps its metric and its figure, and comes with
+a test.
 
-| Type | Format | Example |
-|------|--------|---------|
-| Feature | `feat/short-description` | `feat/add-motion-correction` |
-| Bug fix | `fix/short-description` | `fix/segmentation-crash` |
-| Docs | `docs/short-description` | `docs/update-tutorial` |
+## Pull requests
 
-### Commit Messages
+1. Branch from `main` (`feat/…`, `fix/…`, `docs/…`) and keep the pull request to one change.
+2. Write the reason for the change in the commit message.
+3. `poetry run pytest -q` passes, with a test for any change in behaviour.
+4. Update the documentation and, for a change users will notice, `CHANGELOG.md`.
 
-Follow [Conventional Commits](https://www.conventionalcommits.org/):
-
-```
-feat: add slice-timing correction to S4
-fix: handle missing JSON sidecar gracefully
-docs: expand S1 method specification
-test: add integration test for multi-session
-```
-
-### Pull Request Process
-
-1. Create a feature branch from `main`
-2. Make your changes with tests
-3. Run `poetry run pytest` to ensure tests pass
-4. Run `poetry run pre-commit run --all-files`
-5. Open a PR with clear description
-6. Address review feedback
-7. Squash and merge when approved
-
----
-
-## Code Style
-
-### Python
-
-- Follow PEP 8
-- Use type hints
-- Docstrings in Google style
-- Maximum line length: 100 characters
-
-### Pre-commit Hooks
-
-The repository uses pre-commit for automated checks:
-
-- `ruff` - Linting and formatting
-- `mypy` - Type checking
-- `pytest` - Test execution
-
----
-
-## Adding a New Step
-
-To add a new processing step (e.g., S12):
-
-1. **Create the module**: `src/spineprep/S12_new_step.py`
-
-2. **Implement required functions**:
-   ```python
-   def run_S12_new_step(...) -> StepResult:
-       """Run the step."""
-       ...
-   
-   def check_S12_new_step(...) -> StepResult:
-       """Validate step outputs."""
-       ...
-   ```
-
-3. **Add CLI integration**: Update `src/spineprep/cli.py`
-
-4. **Add tests**: Create `tests/test_S12_new_step.py`
-
-5. **Add documentation**: Create `docs/methods/S12_new_step.md`
-
-6. **Update navigation**: Add to `mkdocs.yml`
-
----
-
-## Reporting Issues
-
-### Bug Reports
-
-Please include:
-
-- SpinePrep version (`poetry run spineprep --version`)
-- Operating system
-- Container runtime and version
-- Minimal reproducible example
-- Full error traceback
-
-### Feature Requests
-
-Open a GitHub issue with:
-
-- Use case description
-- Proposed solution
-- Alternatives considered
-
----
-
-## Contact
-
-- **GitHub Issues**: [SpinePrep/SpinePrep](https://github.com/SpinePrep/SpinePrep/issues)
-- **Discussions**: Use GitHub Discussions for questions
-
----
-
-*Thank you for contributing to SpinePrep!*
+Contributions are licensed under the project's
+[Apache-2.0 licence](https://github.com/SpinePrep/SpinePrep/blob/main/LICENSE). Participation
+follows the
+[Code of Conduct](https://github.com/SpinePrep/SpinePrep/blob/main/CODE_OF_CONDUCT.md).

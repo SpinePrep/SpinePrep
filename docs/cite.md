@@ -1,72 +1,48 @@
-# Cite SpinePrep
+# Cite
 
-If you use SpinePrep in your research, please cite the software and the
-underlying tools it relies on. SpinePrep is an integration pipeline — most of the
-scientific method it applies was developed by others, and those authors deserve
-credit alongside SpinePrep itself.
+If you use SpinePrep, cite the software and the tools your run used. Each group-level run writes
+a methods paragraph built from the settings and tool versions of that run to
+`derivatives/spineprep/methods.md`, with its references in
+`derivatives/spineprep/logs/CITATION.{md,tex,html,bib}`. It is released under CC0 and may be
+copied into a methods section.
 
-## Software
+## SpinePrep
 
-Until a peer-reviewed paper is available, cite the software release:
+```bibtex
+@software{spineprep,
+  title   = {SpinePrep: a containerised BIDS-App for spinal-cord fMRI preprocessing},
+  author  = {Sharifi, Kiomars},
+  year    = {2026},
+  version = {{{ version }}},
+  doi     = {10.5281/zenodo.21294696},
+  url     = {https://spineprep.com}
+}
+```
 
-!!! quote "BibTeX"
-    ```bibtex
-    @software{spineprep,
-      title   = {SpinePrep: a containerised BIDS-App for reproducible
-                 spinal-cord fMRI preprocessing},
-      author  = {Sharifi, Kiomars},
-      year    = {2026},
-      version = {26.0.0},
-      doi     = {10.5281/zenodo.21294696},
-      url     = {https://spineprep.com},
-      note    = {https://github.com/SpinePrep/SpinePrep}
-    }
-    ```
+The DOI [10.5281/zenodo.21294696](https://doi.org/10.5281/zenodo.21294696) always resolves to the
+latest release; the Zenodo record lists a separate DOI for each version, to cite the exact release
+you ran. The repository's
+[`CITATION.cff`](https://github.com/SpinePrep/SpinePrep/blob/main/CITATION.cff) gives the same
+information to GitHub's "Cite this repository" button.
 
-The repository ships a [`CITATION.cff`](https://github.com/SpinePrep/SpinePrep/blob/main/CITATION.cff),
-so GitHub's "Cite this repository" button will always give the current, correct
-form.
+## Tools
 
-## DOI
+| Tool | Used in | Reference |
+|---|---|---|
+| Spinal Cord Toolbox | segmentation, labelling, registration, smoothing (S2 to S9) | De Leener et al., 2017, NeuroImage, [doi:10.1016/j.neuroimage.2016.10.009](https://doi.org/10.1016/j.neuroimage.2016.10.009) |
+| PAM50 template | template space (S2, S7, S9) | De Leener et al., 2018, NeuroImage, [doi:10.1016/j.neuroimage.2017.10.041](https://doi.org/10.1016/j.neuroimage.2017.10.041) |
+| FSL | topup and physiological noise modelling (S5, S8) | Jenkinson et al., 2012, NeuroImage, [doi:10.1016/j.neuroimage.2011.09.015](https://doi.org/10.1016/j.neuroimage.2011.09.015) |
+| topup | distortion correction from a reversed-phase-encoding pair (S5) | Andersson et al., 2003, NeuroImage, [doi:10.1016/S1053-8119(03)00336-7](https://doi.org/10.1016/S1053-8119(03)00336-7) |
+| Physiological noise modelling | cardiac and respiratory regressors (S8) | Brooks et al., 2008, NeuroImage, [doi:10.1016/j.neuroimage.2007.09.018](https://doi.org/10.1016/j.neuroimage.2007.09.018) |
+| ANTs | SyN distortion correction, when selected (S5) | Avants et al., 2011, NeuroImage, [doi:10.1016/j.neuroimage.2010.09.025](https://doi.org/10.1016/j.neuroimage.2010.09.025) |
+| MRtrix3 `dwidenoise` | MP-PCA denoising, when S2B is on | Tournier et al., 2019, NeuroImage, [doi:10.1016/j.neuroimage.2019.116137](https://doi.org/10.1016/j.neuroimage.2019.116137); Veraart et al., 2016, NeuroImage, [doi:10.1016/j.neuroimage.2016.08.016](https://doi.org/10.1016/j.neuroimage.2016.08.016) |
 
-Each tagged release is archived on Zenodo and receives its own DOI.
-
-- **DOI (all versions):** [`10.5281/zenodo.21294696`](https://doi.org/10.5281/zenodo.21294696) — always resolves to the latest release. Use this one unless you need to pin a version.
-- **DOI (v26.0.0):** [`10.5281/zenodo.21294697`](https://doi.org/10.5281/zenodo.21294697)
-
-Author ORCID: [`0000-0002-7032-7995`](https://orcid.org/0000-0002-7032-7995).
-
-## Tools you should also cite
-
-SpinePrep calls the following tools. Cite the ones your run actually used — the
-auto-generated methods boilerplate in each run's report lists them explicitly,
-and the [`NOTICE`](https://github.com/SpinePrep/SpinePrep/blob/main/NOTICE) file
-records their licenses.
-
-| Tool | Used for | Canonical reference |
-|------|----------|---------------------|
-| **Spinal Cord Toolbox (SCT)** | cord segmentation, registration, PAM50 | De Leener et al., *NeuroImage* 145 (2017) 24–43 |
-| **PAM50 template** | template space | De Leener et al., *NeuroImage* 165 (2018) 170–179 |
-| **FSL** (topup, PNM) | distortion correction, physiological regressors | Jenkinson et al., *NeuroImage* 62 (2012) 782–790 |
-| **topup** | susceptibility distortion | Andersson et al., *NeuroImage* 20 (2003) 870–888 |
-| **RETROICOR / PNM** | cardiac & respiratory regressors | Brooks et al., *NeuroImage* 39 (2008) 680–692 |
-| **ANTs** | image registration | Avants et al., *NeuroImage* 54 (2011) 2033–2044 |
-
-Please also check each tool's own website for its preferred, up-to-date citation,
-as these can change.
+The segmentation and labelling models SCT runs in S2 and S3 have their own references, given on
+the [Explanation](methods/overview.md) pages of those steps. The licences of the bundled tools
+are recorded in the repository's
+[`NOTICE`](https://github.com/SpinePrep/SpinePrep/blob/main/NOTICE).
 
 ## Publications using SpinePrep
 
-Work that uses SpinePrep will be listed here as it appears. If you publish with
-it, let us know via a
-[GitHub issue](https://github.com/SpinePrep/SpinePrep/issues) and we will add it.
-
-## Acknowledgements
-
-SpinePrep builds directly on the work of others:
-
-- [Spinal Cord Toolbox (SCT)](https://spinalcordtoolbox.com/) — the core cord
-  processing algorithms.
-- [fMRIPrep](https://fmriprep.org/) — the design philosophy (BIDS-native,
-  containerised, QC-first) that SpinePrep follows for the spinal cord.
-- [BIDS](https://bids.neuroimaging.io/) — the data-organisation standard.
+To have a publication listed here, open an
+[issue](https://github.com/SpinePrep/SpinePrep/issues).

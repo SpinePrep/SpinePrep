@@ -252,10 +252,6 @@ def _write_s3_runs_jsonl(path: Path, runs: list[dict]) -> None:
 
 
 def _summarise_s3_runs(inventory: dict, policy: dict, runs: list[dict], out_path: Optional[Path] = None) -> dict:
-    pass_count = sum(1 for r in runs if r.get("status") == "PASS")
-    fail_count = len(runs) - pass_count
-    status = "PASS" if fail_count == 0 and pass_count > 0 else "WARN" if pass_count > 0 else "FAIL"
-
     summary_runs = []
 
     for run in runs:
@@ -323,12 +319,20 @@ def _summarise_s3_runs(inventory: dict, policy: dict, runs: list[dict], out_path
         }
         summary_runs.append(summary_run)
 
+    return _s3_record(inventory, summary_runs)
+
+
+def _s3_record(inventory: dict, summary_runs: list[dict]) -> dict:
+    """The S3 qc.json record: status and counts computed from ``summary_runs``."""
+    pass_count = sum(1 for r in summary_runs if r.get("status") == "PASS")
+    fail_count = len(summary_runs) - pass_count
+    status = "PASS" if fail_count == 0 and pass_count > 0 else "WARN" if pass_count > 0 else "FAIL"
     return {
         "status": status,
         "dataset_key": inventory.get("dataset_key"),
         "bids_root": inventory.get("bids_root"),
         "counts": {
-            "total": len(runs),
+            "total": len(summary_runs),
             "pass": pass_count,
             "fail": fail_count
         },

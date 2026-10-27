@@ -124,18 +124,17 @@ def test_hash_policy_yaml_missing_returns_none(tmp_path):
 
 
 def test_build_references_bib_contains_key_entries(tmp_path):
-    """The auto-bibliography must carry the denoising (Veraart) and the
-    cord-fMRI (Kaptan) references the methods boilerplate cites."""
+    """The bibliography is built from spineprep/data/references.yaml; with keys
+    given it holds exactly those entries."""
     out = tmp_path / "CITATION.bib"
     s11._build_references_bib(out)
     text = out.read_text()
     assert "@article{veraart2016," in text
-    assert "@article{kaptan2023," in text
-    # Spot-check a couple more so a truncated write is caught.
     assert "@article{deleener2018," in text
-    assert "@article{eippert2017," in text
-    # DOI of the denoising reference is load-bearing for reuse.
-    assert "10.1016/j.neuroimage.2016.08.016" in text
+    assert "doi={10.1016/j.neuroimage.2016.08.016}" in text
+    assert "year={2016}" in text and "journal={NeuroImage}" in text
+    s11._build_references_bib(out, ["sct2017", "power2012"])
+    assert sorted(re.findall(r"@article\{(\w+),", out.read_text())) == ["power2012", "sct2017"]
 
 
 # ---------------------------------------------------------------------------

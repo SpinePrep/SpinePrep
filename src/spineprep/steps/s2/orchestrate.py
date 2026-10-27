@@ -17,6 +17,8 @@ from .io import (
     _format_run_id,
 )
 from .policy import _load_policy
+from spineprep.lib.qc_record import (
+    atomic_write_text, locked, write_merged, write_merged_jsonl)
 from .session import (
     _collect_anat_candidates,
     _collect_subject_sessions,
@@ -150,18 +152,24 @@ def run_S2_anat_cordref(
         dataset_key=dataset_key or inventory.get("dataset_key") or "ad_hoc",
     )
 
-    _write_runs_jsonl(runs_path, runs)
-
+    # Merged into the records other invocations wrote (keyed by run); the
+    # returned verdict is this invocation's runs.
+    merged_runs = write_merged_jsonl(runs_path, runs)
+    merged_qc = write_merged(
+        qc_path, runs, lambda merged: _summarise_runs(inventory, policy_path, merged),
+        dumps=lambda rec: json.dumps(rec, indent=2, sort_keys=True, default=str))
     qc = _summarise_runs(inventory, policy_path, runs)
-    _write_json(qc_path, qc)
 
     # Back-compat: keep the legacy aggregate file in sync with this dataset's
     # latest content so `check_S2_anat_cordref` and any historical consumers
     # still resolve. Per-dataset is the source of truth.
     legacy_runs = Path(out) / "logs" / "S2_anat_cordref_runs.jsonl"
     legacy_qc = Path(out) / "logs" / "S2_anat_cordref_qc.json"
-    _write_runs_jsonl(legacy_runs, runs)
-    _write_json(legacy_qc, qc)
+    with locked(legacy_qc):
+        atomic_write_text(legacy_runs, "".join(
+            json.dumps(r, default=str) + "\n" for r in merged_runs))
+        atomic_write_text(legacy_qc, json.dumps(
+            merged_qc, indent=2, sort_keys=True, default=str))
 
     status = qc.get("status", "FAIL")
     failure_message = qc.get("failure_message")

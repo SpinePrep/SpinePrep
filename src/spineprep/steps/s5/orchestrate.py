@@ -16,6 +16,8 @@ from typing import Optional
 import yaml
 
 from spineprep.lib.policy import read_policy_yaml
+from spineprep.lib.qc_record import write_step_record
+from spineprep.lib.run import only_subjects
 
 from .process import run_S5_func_distortion_correction
 from spineprep.lib.chain_scope import chain_scope
@@ -203,6 +205,7 @@ def run_S5(
     # S4 qc determines which runs to do S5 on
     s4_qc = _load_s4_qc(out_path, dataset_key)
     s4_runs = [r for r in s4_qc.get("runs", []) if r.get("status") != "FAIL"]
+    s4_runs = only_subjects(s4_runs, logger)
     if not s4_runs:
         return StepResult("FAIL",
                           f"No PASS/WARN S4 runs for dataset {dataset_key}")
@@ -326,30 +329,10 @@ def run_S5(
         )
         results.append(res)
 
-    # Aggregate top-level status (matches A3 pattern)
-    n_pass = sum(1 for r in results if r.get("status") == "PASS")
-    n_warn = sum(1 for r in results if r.get("status") == "WARN")
-    n_fail = sum(1 for r in results if r.get("status") == "FAIL")
-    if results and n_pass + n_warn == len(results) and n_fail == 0:
-        top_status = "PASS" if n_warn == 0 else "WARN"
-        msg = None if n_warn == 0 else f"{n_warn} runs WARN out of {len(results)}"
-    elif n_pass + n_warn > 0:
-        top_status = "WARN"
-        msg = f"{n_fail} failed, {n_warn} warned out of {len(results)} runs"
-    else:
-        top_status = "FAIL"
-        msg = f"all {len(results)} runs failed" if results else "no runs processed"
-
-    qc_dir = out_path / "logs" / "S5_func_distortion_correction" / dataset_key
-    qc_dir.mkdir(parents=True, exist_ok=True)
-    qc_path = qc_dir / "qc.json"
-    qc_path.write_text(json.dumps({
-        "dataset_key": dataset_key,
-        "step_code": "S5_func_distortion_correction",
-        "status": top_status,
-        "failure_message": msg,
-        "runs": results,
-    }, indent=2, default=str))
+    # Merged into the record other invocations wrote (keyed by run); the
+    # returned verdict is this invocation's runs.
+    qc_path = out_path / "logs" / "S5_func_distortion_correction" / dataset_key / "qc.json"
+    top_status, msg = write_step_record(qc_path, dataset_key, "S5_func_distortion_correction", results)
 
     # Auto-regen dashboard so the new card lights up
     from spineprep.qc_dashboard import generate_dashboard_safe

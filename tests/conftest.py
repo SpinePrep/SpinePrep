@@ -27,6 +27,7 @@ _TOOL_REQUIREMENTS = [
     # sct_deepseg is a stand-in unless SPINEPREP_REAL_SCT=1; the crop needs SCT's fast tools
     ("test_s3_subtask_integration.py", None, ("flirt", "sct_create_mask", "sct_crop_image")),
     ("test_S4_unit.py", "test_coarse_bulk_xy_correction", ("flirt",)),
+    ("test_S8_unit.py", "test_csf_acompcor_", ("fslmeants",)),
 ]
 
 

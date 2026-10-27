@@ -453,14 +453,12 @@ def _validate_physio_metadata(path: Path) -> list[dict]:
     issues: list[dict] = []
     if not path.exists():
         return [{"severity": "FAIL", "message": "Physio file missing."}]
-    json_path = _physio_json_sidecar(path)
-    if not json_path.exists():
+    from spineprep.lib.bids_sidecar import inherited_metadata
+    # The sidecar may sit next to the file or higher up (BIDS inheritance).
+    meta = inherited_metadata(path)
+    if meta is None:
+        json_path = _physio_json_sidecar(path)
         issues.append({"severity": "WARN", "message": f"Missing physio sidecar: {json_path.name}"})
-        return issues
-    try:
-        meta = json.loads(json_path.read_text(encoding="utf-8"))
-    except Exception as err:  # noqa: BLE001
-        issues.append({"severity": "WARN", "message": f"Failed to read physio sidecar: {err}"})
         return issues
     if not any(key in meta for key in ("SamplingFrequency", "SamplingFrequencyNominal", "SampleRate")):
         issues.append({"severity": "WARN", "message": "Physio sidecar missing sampling frequency."})

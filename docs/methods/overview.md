@@ -1,101 +1,98 @@
-# Methods Overview
+# Methods overview
 
-SpinePrep implements an end-to-end preprocessing pipeline for spinal cord fMRI, designed for robustness against the unique challenges of spinal imaging: physiological noise, small anatomical targets, and susceptibility artifacts.
+SpinePrep preprocesses spinal cord fMRI from a BIDS dataset to native-space,
+GLM-ready derivatives, with a quality-control record and a visual report for every
+step. The methods are those of the tools it runs: the Spinal Cord Toolbox (SCT;
+De Leener et al., 2017), FSL (Jenkinson et al., 2012), MRtrix3 (Tournier et al.,
+2019) and the PAM50 template (De Leener et al., 2018). SpinePrep chooses their
+settings, chains them, and checks each result.
 
-## Why Spinal Cord fMRI Needs Specialized Preprocessing
+## The chain
 
-Spinal cord fMRI presents fundamentally different challenges compared to brain imaging:
+The pipeline runs as a BIDS-App (Gorgolewski et al., 2017). The `participant`
+level runs S1 to S9 for each subject; the `group` level runs S10 over everything
+in the output directory.
 
-- **Small target anatomy**: The spinal cord cross-section (~50-80 mm²) is roughly 1/1000th the size of a brain slice, requiring sub-millimeter precision in registration and segmentation.
-- **Physiological noise**: Cardiac pulsation, respiration, and CSF flow cause signal fluctuations that can exceed the BOLD signal of interest.
-- **Susceptibility artifacts**: The cord's proximity to vertebral bodies, lungs, and air-tissue interfaces creates severe B0 inhomogeneities.
-- **Motion complexity**: Head, neck, and swallowing motions introduce non-rigid deformations that standard brain motion correction cannot handle.
+| Step | Name | What it produces |
+|---|---|---|
+| [S1](S1_input_verify.md) | Input verify | inventory of the BIDS dataset and checks of its completeness |
+| [S2](S2_anat_cordref.md) | Anatomical cord reference | cord, canal, vertebral and rootlet segmentations; anatomy-to-PAM50 warps |
+| [S2B](S2B_func_denoise.md) | Functional denoising | MP-PCA thermal-noise denoising of the raw BOLD; off by default |
+| [S3](S3_func_init_and_crop.md) | Functional initialisation and crop | functional reference, frame metrics, cord-centred crop |
+| [S4](S4_motion_correction.md) | Motion correction | in-plane bulk then slice-wise motion correction |
+| [S5](S5_distortion_correction.md) | Distortion correction | topup when a reversed phase-encode pair exists; otherwise the distortion is measured and left uncorrected |
+| [S6](S6_registration.md) | Functional-to-anatomical registration | cord-segmentation-driven warps between BOLD and anatomy |
+| [S7](S7_normalization.md) | Template normalisation | composite BOLD-to-PAM50 warps; PAM50 masks and atlases in native functional space |
+| [S8](S8_confounds.md) | Confounds | per-run confound table: motion, outlier frames, CSF, RETROICOR, cosine drift |
+| [S9](S9_primary_functional_derivatives.md) | Functional derivatives | preprocessed BOLD in native space, tSNR maps and per-level tSNR |
+| [S10](S10_qc_aggregation_and_release.md) | QC aggregation | subject and group reports, metric tables, reproducibility receipt, methods text |
 
-Brain fMRI pipelines such as fMRIPrep are built for a different problem and are not designed for these challenges. SpinePrep addresses them by automating the spinal-cord-specific methods of the [Spinal Cord Toolbox (SCT)](https://spinalcordtoolbox.com/) and related tools — it integrates and orchestrates those methods rather than introducing new algorithms of its own.
+Each step reads the QC record of the step before it and processes only the runs
+that step passed or warned. A failed run stops at the step that failed it; the
+other runs continue. S0 is a developer environment check and does not run in the
+BIDS-App ([S0](S0_setup.md)).
 
-## Comparison with fMRIPrep
+The functional series is resampled in space by S4 (motion correction) and, when a
+correction is applied, by S5. It is never resampled into the anatomical or template
+grid: S6 and S7 store transforms, and S7 brings the template masks into the native
+functional grid instead. No slice-timing correction is applied; slice timing is
+read only by S8, to build the RETROICOR regressors, and an analyst who needs it for
+an event-related design must model it in the analysis. No high-pass filter,
+confound regression or smoothing is applied to the primary derivative; S8 supplies
+the regressors and S9 can add a smoothed copy on request.
 
-| Aspect | fMRIPrep | SpinePrep |
-|--------|----------|----------------|
-| **Target anatomy** | Brain | Spinal cord |
-| **Registration** | FreeSurfer + ANTs | SCT cord-specific algorithms |
-| **Template** | MNI152 | PAM50 spinal cord template |
-| **Segmentation** | Brain tissue classes | Cord, canal, vertebrae, rootlets |
-| **Motion model** | Rigid-body 6-DOF | Cord-specific with slice-wise options |
-| **Distortion correction** | TopUp / SyN | Reverse-PE fieldmap or image-based fallback |
+## Settings and presets
 
-SpinePrep follows fMRIPrep's design philosophy — BIDS-native, containerised, QC-first — but wraps the spinal-cord-specific methods of SCT and related tools rather than the brain algorithms fMRIPrep uses. The contribution is the integration, automation, reproducibility, and standardised QC, not the underlying algorithms.
+Every tunable value lives in a YAML file per step under `policy/`, versioned with
+the code; the [settings reference](../reference/settings.md) shows each file with
+its comments. A preset changes a few defaults without editing the files: set
+`SPINEPREP_PRESET=<name>` at both the participant and the group level. The one
+shipped preset, `cospi`, changes three values.
 
-## Pipeline Architecture
+| Step | Setting | Default | `cospi` |
+|---|---|---|---|
+| S2B | `enabled` | `false` | `true`, with `nthreads: 8` |
+| S5 | `distortion_correction.prefer_mode` | `auto` | `none` |
+| S9 | `smoothing.enabled` | `false` | `true` (σ 1, 1, 5 mm) |
 
-```mermaid
-flowchart LR
-    S0[S0: Setup] --> S1[S1: Input Verify]
-    S1 --> S2[S2: Anat Cord Ref]
-    S2 --> S2B[S2B: Func Denoise<br/>optional]
-    S2B --> S3[S3: Func Init & Crop]
-    S3 --> S4[S4: Motion Correction]
-    S4 --> S5[S5: Distortion Correction]
-    S5 --> S6[S6: Func to Anat Reg]
-    S6 --> S7[S7: Template Normalization]
-    S7 --> S8[S8: Confounds & Physio]
-    S8 --> S9[S9: Functional Derivatives]
-    S9 --> S10[S10: QC & Release]
-    style S2B stroke-dasharray: 4 4
-```
+## Where outputs go
 
-S2B is an optional thermal-noise denoising step that is OFF by default; when
-disabled it passes the raw data straight through to S3. The chain now runs
-S1–S10 contiguously, with **S10 (QC Aggregation & Release)** as the final step.
-An earlier step S10 — analyst-owned region-of-interest timeseries and
-connectivity analysis — was removed on 2026-06-11 and its number reused for the
-release step. That analysis belongs to the analyst downstream, not to the
-preprocessing release.
+All paths below are relative to the output directory given to the BIDS-App.
+`<dataset>` is `bidsapp_` followed by the name of the input BIDS folder (a dataset
+mounted at `/bids` in a container becomes `bidsapp_bids`).
 
-The pipeline performs **no slice-timing correction (STC)**, following the
-field standard for cord-only fMRI — every reference cord pipeline omits it
-(Eippert 2017; Barry 2014; Kaptan 2023; Spinal Cord Toolbox). The reasons:
-resting-state and block-design signal is low-frequency (below 0.1 Hz), where
-STC barely matters; event-related task timing is instead handled with a
-temporal-derivative regressor in the GLM; and STC's temporal interpolation
-interacts badly with the slice-wise motion and physiological correction that
-dominate the cord noise budget (the same reason the HCP pipeline skips it).
-Slice-timing metadata is used only by RETROICOR in S8 (to phase the cardiac
-and respiratory regressors), never to resample the BOLD series. This is a
-defensible trade-off, not a hard rule: at these TRs STC would give a small
-benefit for event-related designs, which the GLM temporal derivative recovers.
+`derivatives/spineprep/<dataset>/sub-<id>/[ses-<id>/]`
+: S2 anatomy (`anat/`, `xfm/`) and the S7, S8 and S9 functional outputs (`func/`),
+with the S2, S2B and S7 to S9 figures (`figures/`) and the subject report.
 
-## Design Principles
+`derivatives/spineprep/sub-<id>/[ses-<id>/]`
+: The S4, S5 and S6 functional outputs (`func/`) and the S3 to S6 figures
+(`figures/`). These steps write without the `<dataset>` level.
 
-| Principle | Implementation |
-|-----------|----------------|
-| **Validity-first** | Spinal cord measurement validity takes precedence over processing speed |
-| **Determinism** | Same inputs + policy + tool versions → identical outputs, by design |
-| **Fail-fast** | No silent downgrades; clear error messages on failure |
-| **QC-embedded** | Every step emits machine-readable QC JSON and visual reportlets |
+`derivatives/spineprep/`
+: The S10 group reports, tables and receipt.
 
-## Step Summaries
+`runs/`, `denoise/`, `work/`, `logs/`
+: Intermediate files of S3, S2B and the other steps, and each step's QC record at
+`logs/<step>/<dataset>/qc.json`.
 
-| Step | Name | Purpose |
-|------|------|---------|
-| S0 | Setup | Environment and policy validation |
-| S1 | Input Verify | BIDS validation, inventory generation |
-| S2 | Anat Cord Ref | Anatomical cord segmentation, PAM50 registration, cord reference |
-| S2B | Func Denoise *(optional)* | MP-PCA thermal-noise denoising; OFF by default |
-| S3 | Func Init & Crop | Dummy drop, cord localization, FOV cropping, frame QC |
-| S4 | Motion Correction | Slice-wise 2D motion correction |
-| S5 | Distortion Correction | Susceptibility artifact correction (topup → SyN) |
-| S6 | Func→Anat Registration | Functional-to-anatomical alignment (cord-driven) |
-| S7 | Template Normalization | Compose warps to PAM50 template space |
-| S8 | Confounds & Physio Regressors | Motion, spike, CSF, RETROICOR, cosine drift, SpinalCompCor regressors |
-| S9 | Primary Functional Derivatives | Cord-aware smoothing, PAM50 GLM-ready BOLD, per-level tSNR |
-| S10 | QC Aggregation & Release | Cross-dataset QC, reproducibility receipt, methods boilerplate, BIDS-derivatives release |
+## References
 
-*The analyst-owned ROI timeseries and connectivity analysis that was formerly
-step S10 was removed from the active pipeline on 2026-06-11 and is no longer
-part of the preprocessing release. Its step number has been reused for the
-QC aggregation & release step above.*
+- De Leener B, Lévy S, Dupont SM, et al. (2017). SCT: Spinal Cord Toolbox, an
+  open-source software for processing spinal cord MRI data. NeuroImage.
+  doi:10.1016/j.neuroimage.2016.10.009
+- De Leener B, Fonov VS, Collins DL, et al. (2018). PAM50: Unbiased multimodal
+  template of the brainstem and spinal cord aligned with the ICBM152 space.
+  NeuroImage. doi:10.1016/j.neuroimage.2017.10.041
+- Gorgolewski KJ, Alfaro-Almagro F, Auer T, et al. (2017). BIDS apps: Improving
+  ease of use, accessibility, and reproducibility of neuroimaging data analysis
+  methods. PLoS Computational Biology. doi:10.1371/journal.pcbi.1005209
+- Jenkinson M, Beckmann CF, Behrens TE, et al. (2012). FSL. NeuroImage.
+  doi:10.1016/j.neuroimage.2011.09.015
+- Tournier J-D, Smith R, Raffelt D, et al. (2019). MRtrix3: A fast, flexible and
+  open software framework for medical image processing and visualisation.
+  NeuroImage. doi:10.1016/j.neuroimage.2019.116137
 
 ---
-
-*For detailed technical descriptions of each step, see the per-step pages in this section.*
+*Checked against `src/spineprep/bids_app.py`, `policy/` and a 26.1.0 output tree
+on 2026-10-27.*

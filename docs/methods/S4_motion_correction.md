@@ -5,139 +5,130 @@ search:
 
 # S4: Motion correction
 
-S4 aligns every functional volume to a common frame and writes the
-motion-corrected 4D series, the per-frame motion parameters, and a motion and
-temporal-SNR quality report.
+S4 corrects the cropped BOLD series for motion and writes the corrected series,
+its motion parameters, and a before-and-after measure of cord temporal SNR.
 
 ## What it does
 
-S4 corrects subject motion in the cord-cropped 4D EPI produced by S3. Cord fMRI
-is sensitive to small movements because the cord cross-section is a few
-millimetres across, and its dominant motion is in-plane and can differ slice to
-slice with the cardiac cycle. Correction runs in two stages: a coarse in-plane
-bulk alignment of each volume, then a slice-wise realignment regularized along
-the cord axis. No slice-timing correction is applied; the series is never
-temporally resampled, following the cord-fMRI field standard (Eippert et al.,
-2017; Kaptan et al., 2023). Slice-timing metadata is used only later, by
-RETROICOR in S8.
+Cord motion in axial EPI is mostly in-plane and can differ between slices. S4
+therefore corrects in two stages. Stage 1 estimates one in-plane translation per
+volume with FSL `flirt` (2 degrees of freedom; Jenkinson and Smith, 2001),
+registering the volume's projection along the slice axis to the projection of the
+S3 robust reference, and applies it to every slice. Stage 2 realigns each slice
+with `sct_fmri_moco`, which estimates per-slice in-plane translations and
+regularises them with a polynomial along the superior-inferior axis (the SliceReg
+approach of SCT; De Leener et al., 2017). Its cost is restricted to the S3 cord
+segmentation. In SCT 7.1, `sct_fmri_moco` builds its own target by iterative
+averaging and takes no external reference, so the S3 reference governs Stage 1
+and the tSNR comparison only.
 
-## Algorithm and parameters
+The series is not corrected for slice timing.
 
-Stage 1 estimates a bulk in-plane translation for each volume with FSL `flirt`
-v6.0 (2-DOF; Jenkinson & Smith, 2001), registering the volume's axial mean
-projection to the mean projection of the robust reference from S3, and applies
-that translation identically to every slice. Stage 2 performs slice-wise
-in-plane realignment with `sct_fmri_moco` (SliceReg; De Leener et al., 2017),
-regularizing the per-slice translations with a polynomial along the
-inferior–superior axis so that a noisy single slice cannot diverge from its
-neighbours. The registration metric is restricted to the cord by a cord mask.
-`sct_fmri_moco` in the integrated SCT 7.1 builds its own registration target by
-iterative averaging and takes no external reference, so the robust reference
-governs Stage 1 and the tSNR comparison rather than the slice-wise stage.
+## Parameters
 
-`mode`
-: Which stages run. Default `3d+2d` (both). Allowed: `3d+2d`, `3d`, `2d`.
+The defaults are in `policy/S4_func_motion_correction.yaml`
+([settings reference](../reference/settings.md#policys4_func_motion_correctionyaml)).
+
+`motion_correction.mode`
+: Stages to run. Default `3d+2d` (both). `3d` runs the bulk stage only and `2d` the
+slice-wise stage only.
 
 `stage1_coarse.interpolation_order`
-: Spline order for applying the Stage-1 shift. Default `1` (linear).
+: Spline order for applying the Stage 1 shift. Default `1`.
 
 `stage2_slicereg.poly_order`
-: Degree of the along-Z polynomial regularizing the slice-wise translations.
-Default `2` (the `sct_fmri_moco` default).
+: Degree of the polynomial regularising slice-wise translations along the cord.
+Default `2`.
 
 `stage2_slicereg.metric`
-: Registration cost function. Default `MeanSquares`, appropriate for the
-same-contrast BOLD-to-BOLD alignment here. Allowed: `MeanSquares`, `MI`.
+: Cost function. Default `MeanSquares`, for same-contrast BOLD-to-BOLD alignment;
+`MI` is allowed.
 
 `stage2_slicereg.iterations`
-: Maximum optimizer iterations per slice. Default `10`.
+: Maximum iterations per slice. Default `10`.
 
 `z_shift_correction.enabled`
-: Detect and correct a bulk inferior–superior shift between runs of the same
-subject and task. Default `false`; detection is reported when a run-01 reference
-of matching shape is available.
+: Detect and correct a superior-inferior shift between runs of the same subject.
+Default `false`.
+
+`qc_thresholds.fd_threshold_mm`
+: Optional displacement threshold. Default `null` (none); setting it enables the
+fraction of frames above it and the optional gates that use it.
+
+The `cospi` preset does not change S4.
 
 ## Inputs and outputs
 
-S4 reads the cropped BOLD, the robust reference, and the cord segmentation from
-the S3 run directory. It writes, per run:
+S4 reads the cropped series, the robust reference and the cord segmentation from
+the S3 run folder, for the runs S3 passed or warned. It writes, under
+`derivatives/spineprep/sub-<id>/[ses-<id>/]func/`:
 
-```
-derivatives/spineprep/sub-<id>/[ses-<id>/]func/
-├── sub-<id>_..._desc-mocoref_bold.nii.gz   # motion-corrected 4D series
-└── sub-<id>_..._moco_params.tsv            # per-frame motion magnitude
-```
+- `<run>_desc-mocoref_bold.nii.gz`: the motion-corrected series;
+- `<run>_moco_params.tsv`: one column, `mean(sqrt(X^2 + Y^2))`, the slice-wise
+  displacement magnitude per frame written by `sct_fmri_moco` (Stage 2 only).
 
-The signed slice-wise translation fields (`moco_params_x.nii.gz`,
-`moco_params_y.nii.gz`) are retained in the working directory and read by S8 to
-build the motion confound regressors.
+The signed slice-wise translations, `moco_params_x.nii.gz` and
+`moco_params_y.nii.gz`, stay in `work/S4_func_motion_correction/<run_id>/` and are
+read by S8. The QC record is `logs/S4_func_motion_correction/<dataset>/qc.json`.
 
 ## Quality control
 
-The step-local metric is temporal SNR (voxel temporal mean divided by temporal
-standard deviation) measured inside the cord segmentation, reported before and
-after correction; effective correction raises cord tSNR (Kaptan et al., 2023).
-Framewise displacement is reported but does not determine the run's status.
-It is the sum of the absolute derivatives of the in-plane translations,
-`|Δtx| + |Δty|`, a cord adaptation of Power et al. (2012) that drops the
-through-plane and rotational terms because the slice-wise stage estimates
-in-plane translation only. The two stages are composed per slice in millimetres,
-and the absolute temporal difference is taken per slice before averaging across
-slices, so opposing shifts at different levels cannot cancel.
+The step metric is cord temporal SNR (temporal mean over temporal standard
+deviation within the cord segmentation) before and after correction. A run fails
+when cord tSNR after correction is below 3, or on a technical failure such as a
+mask whose geometry does not match the series. It warns when correction lowers
+cord tSNR.
 
-Motion does not fail a run. Frames are censored downstream in S8 on the
-intensity metrics (DVARS and reference-RMS, each against a within-run box-plot
-fence), which is the cord field's practice: Kaptan et al. (2023) censor on those
-metrics at two standard deviations and carry the slice-wise translations as
-regressors rather than thresholding displacement. An absolute displacement
-threshold is not used, for three measured reasons. Power's 0.5 mm was chosen for
-brain data as a value "well above the norm found in still subjects", and it sits
-at the median of cord framewise displacement, so it inverts the criterion that
-produced it. Frames below 0.5 mm show no more residual signal change after
-correction than frames below 0.25 mm, so censoring there removes usable data.
-And displacement is not comparable across acquisitions: it scales with
-repetition time (Jones et al., 2022) and with the definition used, both of which
-vary across datasets. Framewise displacement is instead supplied to S8 as a
-nuisance regressor, where its scale does not matter. A run fails only on a technical
-failure of the correction itself: cord tSNR below 3, or an input defect such as a
-mask that does not match the series geometry. It is warned when correction lowers
-cord tSNR, or when a single-frame displacement peak exceeds `warn_fd_mm`, both of
-which point the reviewer at a specific run without rejecting it. The reviewer inspects three reportlets:
-a motion-trace panel (in-plane translation, FD, and DVARS on a shared time
-axis), a slice-by-time heatmap of the signed slice-wise shift, and a
-before/after tSNR comparison with a per-slice cord profile.
+Framewise displacement (FD) is reported as its mean, maximum and 95th percentile,
+but does not set the status. It is the sum of the absolute frame-to-frame changes
+of the two in-plane translations, the form used for the cord by Ricchi et al.
+(2024) from the six-parameter definition of Power et al. (2012). The two stages are
+summed per slice in millimetres, and the absolute change is taken per slice before
+averaging across slices, so opposite shifts at different levels do not cancel.
+
+No absolute displacement threshold is applied, for three reasons. The 0.5 mm value
+of Power et al. (2012) was chosen in brain data as a value "well above the norm
+found in still subjects", not calibrated in the cord. FD depends on the repetition
+time (Jones et al., 2022), which differs between datasets. And the cord studies
+that censor frames do so on DVARS and refRMS, with the slice-wise translations as
+regressors (Kaptan et al., 2023). SpinePrep follows that design: frames are flagged
+in S8 on DVARS and refRMS, and the translations and FD are columns of the S8
+confound table.
+
+Three figures under `derivatives/spineprep/sub-<id>/[ses-<id>/]figures/` show the
+result: `desc-S4_motion_traces` (in-plane translation, FD and DVARS on one time
+axis), `desc-S4_slicewise_heatmap` (the signed slice-wise shift, slice by time) and
+`desc-S4_tsnr_comparison` (cord tSNR before and after, with a per-slice profile).
 
 ## Limitations
 
-Motion is often sub-voxel in cooperative cohorts, where correction changes the
-series little and the value is mainly in the QC record. The slice-wise stage
-estimates in-plane translations only; through-plane and rotational motion are
-not modelled, consistent with the cord field but a genuine limit on heavily
-moving runs. Correction quality depends on the S3 cord segmentation, since the
-registration metric is restricted to it. Framewise displacement built from
-in-plane translations does not capture out-of-plane motion, so a low FD does not
-by itself certify a still run.
+Only in-plane translations are estimated; through-plane motion and rotation are
+not modelled, so a low FD does not rule out out-of-plane motion. The slice-wise
+stage depends on the S3 cord segmentation, which restricts its cost. In
+cooperative participants motion is often below the voxel size, and correction
+changes the series little.
 
 ## References
 
-- De Leener, B., et al. (2017). SCT: Spinal Cord Toolbox, an open-source
-  software for processing spinal cord MRI data. NeuroImage 145, 24–43.
-- Eippert, F., et al. (2017). Denoising spinal cord fMRI data: Approaches to
-  acquisition and analysis. NeuroImage.
-- Jenkinson, M., & Smith, S. (2001). A global optimisation method for robust
-  affine registration of brain images. Medical Image Analysis 5(2), 143–156.
-- Jones, S., et al. (2022). A multi-dataset evaluation of frame censoring for
-  motion correction in task-based fMRI. Aperture Neuro.
+- De Leener B, Lévy S, Dupont SM, et al. (2017). SCT: Spinal Cord Toolbox, an
+  open-source software for processing spinal cord MRI data. NeuroImage.
+  doi:10.1016/j.neuroimage.2016.10.009
+- Jenkinson M, Smith S (2001). A global optimisation method for robust affine
+  registration of brain images. Medical Image Analysis.
+  doi:10.1016/S1361-8415(01)00036-6
+- Jones MS, Zhu Z, Bajracharya A, et al. (2022). A multi-dataset evaluation of
+  frame censoring for motion correction in task-based fMRI. Aperture Neuro.
   doi:10.52294/ApertureNeuro.2022.2.NXOR2026
-- Kaptan, M., et al. (2023). Reliability of resting-state functional
-  connectivity in the human spinal cord. NeuroImage.
-- Power, J. D., et al. (2012). Spurious but systematic correlations in functional
-  connectivity MRI networks arise from subject motion. NeuroImage 59(3),
-  2142–2154.
-
-Running S4: see the [CLI reference](../reference/cli.md).
+- Kaptan M, Horn U, Vannesjo SJ, et al. (2023). Reliability of resting-state
+  functional connectivity in the human spinal cord: Assessing the impact of
+  distinct noise sources. NeuroImage. doi:10.1016/j.neuroimage.2023.120152
+- Power JD, Barnes KA, Snyder AZ, et al. (2012). Spurious but systematic
+  correlations in functional connectivity MRI networks arise from subject motion.
+  NeuroImage. doi:10.1016/j.neuroimage.2011.10.018
+- Ricchi I, Kinany N, Van De Ville D (2024). Lumbosacral spinal cord functional
+  connectivity at rest: From feasibility to reliability. Imaging Neuroscience.
+  doi:10.1162/imag_a_00286
 
 ---
-*Parameters reflect `policy/S4_func_motion_correction.yaml`, shipped with
-SpinePrep; verified against the implementation and SCT 7.1 on 2026-07-16. Audit:
-`.claude/specs/s4-algorithm-audit.md`.*
+*Checked against `src/spineprep/steps/s4/`, `policy/S4_func_motion_correction.yaml`
+and a 26.1.0 output tree on 2026-10-27.*

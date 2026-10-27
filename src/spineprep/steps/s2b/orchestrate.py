@@ -23,6 +23,7 @@ import numpy as np
 import yaml
 
 from spineprep.lib.policy import read_policy_yaml
+from spineprep.lib.qc_record import write_merged
 
 from spineprep.lib.denoise import mppca_denoise
 from spineprep.steps.s2.io import StepResult
@@ -175,23 +176,30 @@ def run_S2B_func_denoise(
                 except Exception as exc:
                     s, e, c = futs[f]
                     runs.append({"subject": s, "session": e, "status": "FAIL",
+                                 "run_id": Path(c["path"]).name.replace(".nii.gz", "")
+                                 .replace(".nii", "").replace("_bold", ""),
                                  "failure_message": f"worker error: {exc}"})
     else:
         for s, e, c in items:
             runs.append(_do(s, e, c))
 
-    n_pass = sum(1 for r in runs if r.get("status") == "PASS")
-    n_warn = sum(1 for r in runs if r.get("status") == "WARN")
-    n_fail = sum(1 for r in runs if r.get("status") == "FAIL")
-    top = "PASS" if n_fail == 0 and (n_pass + n_warn) > 0 else (
-        "WARN" if (n_pass + n_warn) > 0 else "FAIL")
-    qc = {"status": top, "dataset_key": ds_key, "bids_root": str(bids_root),
-          "enabled": True,
-          "counts": {"total": len(runs), "pass": n_pass, "warn": n_warn, "fail": n_fail},
-          "failure_message": None if n_fail == 0 else f"{n_fail} runs failed",
-          "runs": runs}
-    (qc_dir / "qc.json").write_text(json.dumps(qc, indent=2, default=str))
-    return StepResult(top, qc["failure_message"])
+    def _record(rs: list[dict]) -> dict:
+        n_pass = sum(1 for r in rs if r.get("status") == "PASS")
+        n_warn = sum(1 for r in rs if r.get("status") == "WARN")
+        n_fail = sum(1 for r in rs if r.get("status") == "FAIL")
+        top = "PASS" if n_fail == 0 and (n_pass + n_warn) > 0 else (
+            "WARN" if (n_pass + n_warn) > 0 else "FAIL")
+        return {"status": top, "dataset_key": ds_key, "bids_root": str(bids_root),
+                "enabled": True,
+                "counts": {"total": len(rs), "pass": n_pass, "warn": n_warn, "fail": n_fail},
+                "failure_message": None if n_fail == 0 else f"{n_fail} runs failed",
+                "runs": rs}
+
+    # Merged into the record other invocations wrote (keyed by run); the
+    # returned verdict is this invocation's runs.
+    write_merged(qc_dir / "qc.json", runs, _record)
+    qc = _record(runs)
+    return StepResult(qc["status"], qc["failure_message"])
 
 
 def check_S2B_func_denoise(dataset_key: Optional[str] = None,

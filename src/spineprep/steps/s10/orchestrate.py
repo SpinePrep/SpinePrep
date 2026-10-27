@@ -26,7 +26,6 @@ from .process import (
     _build_metrics_index,
     _build_metrics_index_tsv,
     _build_participants_tsv,
-    _build_references_bib,
     _build_reproducibility_receipt,
     _build_run_inventory,
     _flat_run_records,
@@ -221,19 +220,13 @@ def run_S10(
         failures.append(f"reproducibility_receipt: {e}")
         recipe = {}
 
-    # 8. CITATION.cff (top level) + CITATION.bib (logs/, NiPreps convention)
+    # 8. CITATION.cff (top level; CITATION.bib is written with the methods text in 11)
     try:
         cff_path = deriv_root / "CITATION.cff"
         _build_citation_cff(cff_path, recipe, policy)
         deliverables["citation_cff"] = str(cff_path.relative_to(out_path))
     except Exception as e:
         failures.append(f"citation_cff: {e}")
-    try:
-        bib_path = logs_root / "CITATION.bib"
-        _build_references_bib(bib_path)
-        deliverables["citation_bib"] = str(bib_path.relative_to(out_path))
-    except Exception as e:
-        failures.append(f"citation_bib: {e}")
 
     # 9. dataset_description.json
     try:
@@ -261,13 +254,21 @@ def run_S10(
     except Exception as e:
         failures.append(f"participants_tsv: {e}")
 
-    # 11. CITATION.{md,tex,html} (NiPreps convention; was methods_manifest.*)
+    # 11. methods.md + CITATION.{md,tex,html,bib} (NiPreps convention)
     citation_html = ""
     try:
         m_md = logs_root / "CITATION.md"
         m_tex = logs_root / "CITATION.tex"
         m_html = logs_root / "CITATION.html"
-        _build_methods_manifest(out_path, recipe, policy, m_md, m_tex, m_html)
+        # methods.md (top level) is the paste-ready copy; logs/CITATION.* keep the
+        # NiPreps names that the reports link to. Same text in both.
+        methods_md = deriv_root / "methods.md"
+        bib_path = logs_root / "CITATION.bib"
+        _build_methods_manifest(out_path, recipe, policy, m_md, m_tex, m_html,
+                                chain_qc=chain_qc, out_methods=methods_md,
+                                out_bib=bib_path)
+        deliverables["methods_md"] = str(methods_md.relative_to(out_path))
+        deliverables["citation_bib"] = str(bib_path.relative_to(out_path))
         deliverables["citation_md"] = str(m_md.relative_to(out_path))
         deliverables["citation_tex"] = str(m_tex.relative_to(out_path))
         deliverables["citation_html"] = str(m_html.relative_to(out_path))

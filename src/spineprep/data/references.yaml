@@ -1,0 +1,80 @@
+# References cited by the generated methods text (spineprep.methods_text).
+#
+# Every entry was confirmed in the Dabir paper store on 2026-10-27: `formatted` is the
+# store's own citation string (paper_cite) and `supports` names the passage, found with
+# paper_search inside that paper, that backs the sentence citing it. A paper the store
+# does not hold is not listed here; its sentence carries "[citation pending]" instead.
+# Not held: TotalSpineSeg (vertebral labelling); no DOI known to the store.
+
+sct2017:
+  formatted: "De Leener B, Lévy S, Dupont SM, Fonov VS, Stikov N, Collins DL, Callot V, Cohen-Adad J (2017). SCT: Spinal Cord Toolbox, an open-source software for processing spinal cord MRI data. NeuroImage."
+  doi: 10.1016/j.neuroimage.2016.10.009
+  supports: "SCT; slice-wise motion correction regularised along z (section 'Motion correction for diffusion and functional MRI time series')"
+deleener2018:
+  formatted: "De Leener B, Fonov VS, Collins DL, Callot V, Stikov N, Cohen-Adad J (2018). PAM50: Unbiased multimodal template of the brainstem and spinal cord aligned with the ICBM152 space. NeuroImage."
+  doi: 10.1016/j.neuroimage.2017.10.041
+  supports: "PAM50 template (title)"
+bedard2025_contrast:
+  formatted: "Bédard S, Karthik EN, Tsagkas C, Pravatà E, Granziera C, Smith A, Weber KA II, Cohen-Adad J (2025). Towards contrast-agnostic soft segmentation of the spinal cord. Medical Image Analysis."
+  doi: 10.1016/j.media.2025.103473
+  supports: "contrast-agnostic cord segmentation (title)"
+bedard2025_rootlets:
+  formatted: "Bédard S, Valošek J, Oliva V, Weber KA II, Cohen-Adad J (2025). Rootlets-based registration to the PAM50 spinal cord template. Imaging Neuroscience."
+  doi: 10.1162/imag.a.123
+  supports: "rootlets-based registration to PAM50 (title)"
+banerjee2025:
+  formatted: "Banerjee R, Kaptan M, Tinnermann A, et al. (2025). EPISeg: Automated segmentation of the spinal cord on echo planar images using open-access multi-center data. Imaging Neuroscience."
+  doi: 10.1162/imag.a.98
+  supports: "cord segmentation on EPI (title)"
+veraart2016:
+  formatted: "Veraart J, Novikov DS, Christiaens D, Ades-aron B, Sijbers J, Fieremans E (2016). Denoising of diffusion MRI using random matrix theory. NeuroImage."
+  doi: 10.1016/j.neuroimage.2016.08.016
+  supports: "MP-PCA denoising (title; cited for it by MRtrix3)"
+tournier2019:
+  formatted: "Tournier J-D, Smith R, Raffelt D, Tabbara R, Dhollander T, Pietsch M, Christiaens D, Jeurissen B, Yeh C-H, Connelly A (2019). MRtrix3: A fast, flexible and open software framework for medical image processing and visualisation. NeuroImage."
+  doi: 10.1016/j.neuroimage.2019.116137
+  supports: "'Pre-processing tools: MP-PCA denoising (Veraart et al., 2016)' (section 'Diffusion analyses')"
+jenkinson2002:
+  formatted: "Jenkinson M, Bannister P, Brady M, Smith S (2002). Improved optimization for the robust and accurate linear registration and motion correction of brain images. NeuroImage."
+  doi: 10.1006/nimg.2002.1132
+  supports: "FLIRT (section 'Implementation: FLIRT and MCFLIRT')"
+jenkinson2012:
+  formatted: "Jenkinson M, Beckmann CF, Behrens TEJ, Woolrich MW, Smith SM (2012). FSL. NeuroImage."
+  doi: 10.1016/j.neuroimage.2011.09.015
+  supports: "FSL software (title)"
+andersson2003:
+  formatted: "Andersson JLR, Skare S, Ashburner J (2003). How to correct susceptibility distortions in spin-echo echo-planar images: application to diffusion tensor imaging. NeuroImage."
+  doi: 10.1016/s1053-8119(03)00336-7
+  supports: "field estimated from image pairs with reversed phase-encode blips (topup)"
+avants2008:
+  formatted: "Avants BB, Epstein CL, Grossman M, Gee JC (2008). Symmetric diffeomorphic image registration with cross-correlation: evaluating automated labeling of elderly and neurodegenerative brain. Medical Image Analysis."
+  doi: 10.1016/j.media.2007.06.004
+  supports: "SyN registration (title)"
+power2012:
+  formatted: "Power JD, Barnes KA, Snyder AZ, Schlaggar BL, Petersen SE (2012). Spurious but systematic correlations in functional connectivity MRI networks arise from subject motion. NeuroImage."
+  doi: 10.1016/j.neuroimage.2011.10.018
+  supports: "'framewise displacement ... calculated as the sum of the absolute values of the derivatives of the six realignment parameters' (Results). Its 0.5 mm threshold is a brain value."
+behzadi2007:
+  formatted: "Behzadi Y, Restom K, Liau J, Liu TT (2007). A component based noise correction method (CompCor) for BOLD and perfusion based fMRI. NeuroImage."
+  doi: 10.1016/j.neuroimage.2007.04.042
+  supports: "'principal components are derived from noise regions-of-interest' (Abstract); anatomical CSF noise ROI"
+glover2000:
+  formatted: "Glover GH, Li T-Q, Ress D (2000). Image-based method for retrospective correction of physiological motion effects in fMRI: RETROICOR. Magnetic Resonance in Medicine."
+  doi: "10.1002/1522-2594(200007)44:1<162::aid-mrm23>3.0.co;2-e"
+  supports: "'Low-order Fourier series are fit ... relative to the phase of the cardiac and respiratory cycles' (Abstract)"
+brooks2008:
+  formatted: "Brooks JCW, Beckmann CF, Miller KL, Wise RG, Porro CA, Tracey I, Jenkinson M (2008). Physiological noise modelling for spinal functional magnetic resonance imaging studies. NeuroImage."
+  doi: 10.1016/j.neuroimage.2007.09.018
+  supports: "cardiac, respiratory and multiplicative (interaction) regressors for spinal fMRI (Methods, Discussion)"
+birn2006:
+  formatted: "Birn RM, Diamond JB, Smith MA, Bandettini PA (2006). Separating respiratory-variation-related fluctuations from neuronal-activity-related fluctuations in fMRI. NeuroImage."
+  doi: 10.1016/j.neuroimage.2006.02.048
+  supports: "respiration volume per time (RVT) regressor (Methods, 'Physiological monitoring')"
+chang2009:
+  formatted: "Chang C, Cunningham JP, Glover GH (2009). Influence of heart rate on the BOLD signal: the cardiac response function. NeuroImage."
+  doi: 10.1016/j.neuroimage.2008.09.029
+  supports: "heart-rate fluctuations as a BOLD confound (Abstract)"
+hemmerling2026:
+  formatted: "Hemmerling KJ, Vigotsky AD, Glanville C, Barry RL, Bright MG (2026). Data-driven denoising in spinal cord fMRI with principal component analysis. Imaging Neuroscience."
+  doi: 10.1162/imag.a.1143
+  supports: "SpinalCompCor (title)"

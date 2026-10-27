@@ -11,6 +11,7 @@ import numpy as np
 import yaml
 
 from spineprep.lib.policy import read_policy_yaml
+from spineprep.lib.qc_record import atomic_write_text, locked, write_merged, write_merged_jsonl
 from PIL import Image
 
 from spineprep.steps.s2.io import StepResult
@@ -18,6 +19,7 @@ from spineprep.steps.s2.io import StepResult
 from .io import (
     _collect_func_candidates,
     _find_s2_cordref_std,
+    _s3_record,
     _summarise_s3_runs,
     _write_s3_runs_jsonl,
 )
@@ -149,13 +151,16 @@ def run_S3_func_init_and_crop(
                / "qc.json")
     runs_path.parent.mkdir(parents=True, exist_ok=True)
 
-    _write_s3_runs_jsonl(runs_path, all_runs)
+    # Merged into the records other invocations wrote (keyed by run); the
+    # returned verdict is this invocation's runs.
+    merged_runs = write_merged_jsonl(runs_path, all_runs)
     qc_summary = _summarise_s3_runs(inventory, policy, all_runs, out_path=out_path)
     # Stamp dataset_key into the qc summary so consumers can verify ownership.
     qc_summary["dataset_key"] = ds_key
-
-    with qc_path.open("w", encoding="utf-8") as f:
-        json.dump(qc_summary, f, indent=2)
+    merged_qc = write_merged(
+        qc_path, qc_summary["runs"],
+        lambda merged: {**_s3_record(inventory, merged), "dataset_key": ds_key},
+        dumps=lambda rec: json.dumps(rec, indent=2))
 
     # Back-compat: keep the legacy aggregate filenames in sync with this
     # dataset's latest content so historical consumers (test harness,
@@ -163,10 +168,10 @@ def run_S3_func_init_and_crop(
     # of truth.
     legacy_runs = out_path / "logs" / "S3_func_init_and_crop_runs.jsonl"
     legacy_qc = out_path / "logs" / "S3_func_init_and_crop_qc.json"
-    _write_s3_runs_jsonl(legacy_runs, all_runs)
-    legacy_qc.parent.mkdir(parents=True, exist_ok=True)
-    with legacy_qc.open("w", encoding="utf-8") as f:
-        json.dump(qc_summary, f, indent=2)
+    with locked(legacy_qc):
+        atomic_write_text(legacy_runs, "".join(
+            json.dumps(r, default=str) + "\n" for r in merged_runs))
+        atomic_write_text(legacy_qc, json.dumps(merged_qc, indent=2))
 
     # Dashboard
     from spineprep.qc_dashboard import generate_dashboard_safe
